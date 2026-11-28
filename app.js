@@ -12,7 +12,7 @@ const DS = 'https://api.dexscreener.com';
 let cfg = { ...DEF, ...LS.get('cfg', {}) }, watch = LS.get('watch', {}), risk = LS.get('risk', {}), soc = LS.get('soc', {});
 let rows = [], tab = 'radar', fetchedAt = 0, err = '', hidden = 0, openAddr = null, busy = false, scanning = false;
 const BI = window.BUILD_INFO || { version: 'unbuilt', time: '', id: 'local', notes: 'Run node scripts/build.js to inject version metadata.' };
-let hist = LS.get('hist', {}), alerts = LS.get('alerts', []), alias = LS.get('alias', {}), review = LS.get('review', {}), health = {}, scanMsg = '';
+let sortBy = LS.get('sort', 'score'), hist = LS.get('hist', {}), alerts = LS.get('alerts', []), alias = LS.get('alias', {}), review = LS.get('review', {}), health = {}, scanMsg = '';
 
 const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const fmt = n => n == null ? '—' : n >= 1e6 ? '$' + (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? '$' + (n / 1e3).toFixed(1) + 'K' : '$' + n.toFixed(0);
@@ -183,8 +183,9 @@ function list() {
   let l = tab === 'watch' ? rows.filter(r => watch[r.a]) : tab === 'attn' ? rows.filter(r => r.att) : rows.filter(inRange);
   hidden = tab === 'radar' ? rows.length - l.length : 0;
   const sc = r => tab === 'attn' ? r.att.total : r.total;
+  const key = r => tab === 'attn' || sortBy === 'score' ? sc(r) : sortBy === 'age' ? -(ageMin(r.p.pairCreatedAt) ?? 1e9) : sortBy === 'liq' ? r.p.liquidity?.usd || 0 : r.p.volume?.h1 || 0;
   const bad = r => r.label === 'HIGH RISK' || r.label === 'REJECT';
-  return l.sort((x, y) => bad(x) - bad(y) || sc(y) - sc(x) || (y.p.liquidity?.usd || 0) - (x.p.liquidity?.usd || 0));
+  return l.sort((x, y) => bad(x) - bad(y) || key(y) - key(x) || (y.p.liquidity?.usd || 0) - (x.p.liquidity?.usd || 0));
 }
 function card(r) {
   const p = r.p, b = p.baseToken, v1 = p.volume?.h1;
@@ -218,12 +219,12 @@ function render() {
     const pv = (n, h, off) => `<li><span>${n}</span><b>${off ? 'Not configured' : !h ? 'Not used yet' : h.ok ? 'OK ' + new Date(h.t).toLocaleTimeString() : 'Failed: ' + esc(h.msg)}</b></li>`;
     app.innerHTML = `<h2>Filters</h2>${f('minLiq', 'Minimum liquidity (USD)')}${f('minAgeMin', 'Minimum pair age (minutes)')}${f('maxAgeH', 'Maximum pair age (hours)')}${f('minMcap', 'Minimum market cap / FDV (USD)')}${f('maxMcap', 'Maximum market cap / FDV (USD)')}
 <h2>Providers</h2>${f('rpc', 'Solana RPC URL', 'url')}${f('social', 'X proxy (Worker) URL', 'url')}${f('socialKey', 'X proxy access key (stored only in this browser)', 'password')}${f('scanTop', 'Tokens per X scan')}
-<ul class="r">${pv('DexScreener', health.dex)}${pv('Solana RPC', health.rpc)}${pv('X proxy', health.x, !cfg.social)}</ul>
+<h4>Provider status</h4><ul class="r">${pv('DexScreener', health.dex)}${pv('Solana RPC', health.rpc)}${pv('X proxy', health.x, !cfg.social)}</ul>
 <h2>Alert rules</h2>${f('alertAccel', 'Mentions vs baseline, at least (×)')}${f('alertGrowth', 'Unique authors vs baseline, at least (×)')}${f('alertMinAuthors', 'Minimum unique authors in 1h')}${f('alertCooldown', 'Cooldown per token (minutes)')}
 <p class="mute">Alerts fire while the app is open. Telegram and email need a scheduled server job and are not included.</p>
 <div class="row"><button data-act="save">Save settings</button><button data-act="reset">Reset to defaults</button></div>
 <h2>About</h2><ul class="r"><li><span>Version</span><b>${esc(BI.version)}</b></li><li><span>Build time</span><b>${esc(BI.time || '—')}</b></li><li><span>Build ID</span><b>${esc(BI.id)}</b></li></ul>
-<h4>Release notes</h4><p class="mute" style="white-space:pre-wrap">${esc(BI.notes)}</p>`;
+<h4>Release notes</h4><p class="mute" style="white-space:pre-wrap">${esc(String(BI.notes).replace(/`/g, ''))}</p>`;
     return;
   }
   if (tab === 'attn') {
@@ -236,7 +237,7 @@ function render() {
     return;
   }
   const l = list();
-  app.innerHTML = `<div class="bar"><button data-act="refresh">Refresh</button><button data-act="csv">Export CSV</button><span>${l.length} shown${hidden ? `, ${hidden} hidden by filters` : ''}</span></div>` +
+  app.innerHTML = `<div class="bar"><button data-act="refresh"${busy ? ' disabled' : ''}>${busy ? 'Refreshing…' : 'Refresh'}</button><label class="mute" for="sort">Sort</label><select id="sort">${[['score', 'Score'], ['age', 'Newest'], ['liq', 'Liquidity'], ['vol', '1h volume']].map(o => `<option value="${o[0]}"${sortBy === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select><button data-act="csv">Export CSV</button><span>${l.length} shown${hidden ? `, ${hidden} hidden by filters` : ''}</span></div>` +
     (err ? `<p class="flag">Could not load data: ${esc(err)}. Check your connection and press Refresh.</p>` : '') +
     (l.length ? `<div class="grid">${l.map(card).join('')}</div>` : `<p class="empty">${tab === 'watch' ? 'Nothing on your watchlist yet. Press ☆ on a token to track it.' : busy ? 'Scanning for new Solana tokens…' : 'No tokens match your filters. Loosen them in Settings.'}</p>`);
 }
@@ -250,7 +251,7 @@ function detail(a) {
   const p = r.p, b = p.baseToken, s = soc[a], t = p.txns || {}, at = r.att, w = watch[a], pc = v => Math.round(Number(v) * 100) + '%';
   const li = l => `<ul class="r">${l.map(x => `<li><span>${x[0]}</span><b>${x[1]}</b></li>`).join('')}</ul>`;
   const ext = (h, l) => `<a href="${h}" target="_blank" rel="noopener noreferrer">${l}</a>`;
-  const clr = '<button data-act="rv" data-v="">Clear review</button>';
+  const clr = '<button data-act="rv" data-v="">Clear review</button>', st = $('#dlg').open ? $('#dlg').scrollTop : 0;
   const xs = !s ? `<p class="mute">UNKNOWN. ${cfg.social ? 'Not scanned yet.' : 'X source not configured (Settings).'}</p>`
     : !at ? `<p class="mute">You marked this as the wrong token, so its X data is ignored.</p><div class="row">${clr}</div>`
     : `<p class="chips"><span class="chip ${cls(at.label)}">Attention ${at.total} · ${at.label}</span><span class="chip">${at.conf} confidence</span>${at.uncertain ? '<span class="chip warn">identity uncertain</span>' : ''}</p>
@@ -273,7 +274,8 @@ ${r.flags.map(f => `<p class="flag">⚠ ${esc(f)}</p>`).join('')}
 <label for="wstat">Watchlist status</label><select id="wstat">${['Researching', 'Waiting', 'Passed'].map(v => `<option${w?.status === v ? ' selected' : ''}>${v}</option>`).join('')}</select>
 <label for="note">Notes</label><textarea id="note" rows="3">${esc(w?.note || '')}</textarea>
 <p id="derr" class="flag"></p><div class="row"><button data-act="note">${w ? 'Save note' : 'Watch and save note'}</button><button data-act="close">Close</button></div>`;
-  if (!$('#dlg').open) $('#dlg').showModal();
+  const was = $('#dlg').open; if (!was) $('#dlg').showModal();
+  $('#dlg').scrollTop = was ? st : 0;   // open at the top; keep position when refreshed in place
 }
 const open = a => { openAddr = a; detail(a); };
 function toggle(a) { if (watch[a]) delete watch[a]; else watch[a] = { t: Date.now(), note: '' }; LS.set('watch', watch); render(); }
@@ -314,6 +316,7 @@ document.addEventListener('click', e => {
   if (act === 'reset') { cfg = { ...DEF }; LS.set('cfg', cfg); return render(); }
   const c = T.closest('.card'); if (c) open(c.dataset.a);
 });
+document.addEventListener('change', e => { if (e.target.id === 'sort') { sortBy = e.target.value; LS.set('sort', sortBy); render(); } });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList?.contains('card')) open(e.target.dataset.a); });
 setInterval(() => { if (!document.hidden && tab !== 'settings' && !$('#dlg').open) load(); else status(); }, 60000);
 $('#ver').textContent = 'v' + BI.version + (BI.version === 'unbuilt' ? ' (dev)' : '');

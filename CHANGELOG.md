@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1] - 2026-11-28
+- Settings: added a "Provider status" heading; release notes no longer show stray backticks.
+- Radar and Watchlist: added a sort control (score, newest, liquidity, 1h volume), remembered between visits.
+- Refresh button shows a busy state and is disabled while loading.
+- Token detail now opens at the top instead of scrolled to the middle, and keeps its scroll position after a check.
+- Narrow phones: stat grid and title resize to avoid overflow.
+
 ## [0.2.0] - 2026-11-27
 - Added visible app version, build time and build ID (Settings → About) injected at build time.
 - Added Early Attention tab: X mention windows (15m/1h/6h), unique authors, new-author ratio, baseline comparison, quality indicators, separate attention score v2 with breakdown and trend.
