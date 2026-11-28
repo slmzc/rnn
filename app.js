@@ -12,7 +12,7 @@ const DS = 'https://api.dexscreener.com';
 let cfg = { ...DEF, ...LS.get('cfg', {}) }, watch = LS.get('watch', {}), risk = LS.get('risk', {}), soc = LS.get('soc', {});
 let rows = [], tab = 'radar', fetchedAt = 0, err = '', hidden = 0, openAddr = null, busy = false, scanning = false;
 const BI = window.BUILD_INFO || { version: 'unbuilt', time: '', id: 'local', notes: 'Run node scripts/build.js to inject version metadata.' };
-let xSel = '', xTxt = '', xMan = {}, xRes = null, xMsg = '';
+let xSel = '', xTxt = '', xMan = {}, xRes = null, xMsg = '', impMsg = '', out = LS.get('out', {});
 let sortBy = LS.get('sort', 'score'), cand = LS.get('cand', {}), tk = LS.get('tk', {}), hShow = LS.get('hshow', 'active'), hSort = LS.get('hsort', 'rank'), hist = LS.get('hist', {}), alerts = LS.get('alerts', []), alias = LS.get('alias', {}), review = LS.get('review', {}), health = {}, scanMsg = '';
 
 const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -38,7 +38,7 @@ async function discover() {
   const sol = a => (a.status === 'fulfilled' && Array.isArray(a.value) ? a.value : []).filter(x => x.chainId === 'solana' && x.tokenAddress).map(x => x.tokenAddress);
   const gta = a => (a.status === 'fulfilled' ? a.value?.data || [] : []).map(x => String(x.relationships?.base_token?.data?.id || '').replace(/^solana_/, '')).filter(Boolean);
   const srcs = {}, tag = (l, t) => l.forEach(a => { if (!SKIP.has(a)) (srcs[a] ||= new Set()).add(t); }), boosts = sol(b);
-  tag(sol(p), 'dp'); tag(boosts, 'db'); tag(sol(tb), 'dt'); tag(gta(gt), 'gt'); tag(gta(gn), 'gn'); tag(Object.keys(watch).concat(Object.keys(cand)), 'wl');
+  tag(sol(p), 'dp'); tag(boosts, 'db'); tag(sol(tb), 'dt'); tag(gta(gt), 'gt'); tag(gta(gn), 'gn'); tag(Object.keys(watch).concat(Object.entries(cand).filter(([, c]) => Date.now() - c.t < 31 * 864e5).sort((x, y) => y[1].t - x[1].t).slice(0, 150).map(x => x[0])), 'wl');
   health.gt = gt.status === 'fulfilled' || gn.status === 'fulfilled' ? { ok: true, t: Date.now() } : { ok: false, t: Date.now(), msg: String(gt.reason?.message || gt.reason) };
   const boosted = new Set(boosts), addrs = Object.keys(srcs), chunks = [];
   for (let i = 0; i < addrs.length; i += 30) chunks.push(addrs.slice(i, i + 30));
@@ -187,7 +187,7 @@ function checks(p, rk) {
   c('Wallet clusters / insider links', 'UNKNOWN', 'Not implemented');
   return C;
 }
-const holders = rk => rk?.unid?.length ? `<p class="mute">Largest unidentified owners (not assumed safe): ${rk.unid.map(u => `<a href="https://solscan.io/account/${encodeURIComponent(u.o)}" target="_blank" rel="noopener noreferrer">${esc(u.o.slice(0, 4))}…${esc(u.o.slice(-4))}</a> ${pct(u.s)}`).join(' · ')}</p>` : '';
+const holders = rk => rk?.unid?.length ? `<p class="mute">Largest unidentified owners (not assumed safe): ${rk.unid.map(u => `<a href="https://solscan.io/account/${encodeURIComponent(u.o)}" target="_blank" rel="noopener noreferrer">${esc(u.o.slice(0, 4))}…${esc(u.o.slice(-4))}</a> (<a href="${gmw(u.o)}" target="_blank" rel="noopener noreferrer">GMGN</a>) ${pct(u.s)}`).join(' · ')}</p>` : '';
 const riskChip = r => { const n = k => r.checks.filter(c => c.s === k).length, f = n('FAIL'), w = n('WARNING'), u = n('UNKNOWN'); return `<span class="chip ${f ? 'bad' : w ? 'warn' : ''}">${f ? f + ' fail · ' : ''}${w ? w + ' warn · ' : ''}${u} unknown</span>`; };
 /* U6: alerts evaluated when a scan lands. In-app only: they fire while the app is open. */
 function afterSocial(a) {
@@ -247,8 +247,12 @@ function hunter(r) {
 }
 function syncCand() {   // one record per token address; created the first time a token passes the hard filters
   let ch = false;
-  for (const r of rows) if (!cand[r.a] && r.hn.inBand) { cand[r.a] = { status: 'New', reason: '', t: Date.now() }; ch = true; }
-  if (ch) LS.set('cand', cand);
+  for (const r of rows) {
+    if (!cand[r.a] && r.hn.inBand) { cand[r.a] = { status: 'New', reason: '', t: Date.now() }; ch = true; }
+    if (cand[r.a] && !out[r.a]) { out[r.a] = { sym: r.p.baseToken.symbol, name: r.p.baseToken.name, t0: Date.now(), px0: +r.p.priceUsd || null, rank0: r.hn.rank, liq0: r.p.liquidity?.usd ?? null, m: {} }; ch = true; }
+  }
+  const ks = Object.keys(out); if (ks.length > 500) { ks.sort((x, y) => out[x].t0 - out[y].t0).slice(0, ks.length - 500).forEach(k => delete out[k]); }
+  if (ch) { LS.set('cand', cand); LS.set('out', out); }
 }
 function hlist() {
   const act = ['New', 'Research', 'Watch', 'High Priority'], keep = ['Research', 'Watch', 'High Priority'], mc = r => r.p.marketCap ?? r.p.fdv ?? 0, rt = r => { const f = fdvMc(r.p); return f.known ? f.ratio : 99; };
@@ -272,7 +276,7 @@ function hview() {
   return `<h2>50x Opportunity Hunter</h2><div class="bar"><button data-act="refresh"${busy ? ' disabled' : ''}>${busy ? 'Refreshing…' : 'Refresh'}</button><label class="mute" for="hpre">Preset</label><select id="hpre">${Object.keys(PRE).map(k => opt(k, PRE[k].name, cur)).join('')}${opt('custom', 'Custom', cur)}</select><label class="mute" for="hshow">Show</label><select id="hshow">${[['active', 'Active'], ['all', 'All'], ...STAT.map(x => [x, x])].map(o => opt(o[0], o[1], hShow)).join('')}</select><label class="mute" for="hsort">Sort</label><select id="hsort">${[['rank', 'Interim rank'], ['mcap', 'Market cap'], ['liq', 'Liquidity'], ['new', 'First seen'], ['fdv', 'FDV/MC'], ['tk', 'Tokenomics']].map(o => opt(o[0], o[1], hSort)).join('')}</select><button data-act="hexp">Export CSV</button></div>
 <details><summary>Filters (all configurable)</summary>${f('hMcMin', 'Market cap minimum (USD)')}${f('hMcMax', 'Market cap maximum (USD)')}${f('hSupMin', 'Total supply minimum')}${f('hSupMax', 'Total supply maximum')}${f('hLiqMin', 'Liquidity minimum (USD)')}${f('hFdvMax', 'Preferred FDV / market cap, at most (×; soft, lowers rank only)')}${f('hCapital', 'Hypothetical capital for scenarios (USD)')}<div class="row"><button data-act="happly">Apply filters</button></div></details>
 <p class="mute">${l.length} candidates · Solana · market data ${fetchedAt ? new Date(fetchedAt).toLocaleTimeString() : 'not loaded'}. * supply estimated as FDV ÷ price until you run the on-chain check. Discovery covers DexScreener profiles/boosts and GeckoTerminal trending/new pools, not the whole chain. The interim rank is not the Opportunity Score and never estimates the chance of a 50× move.</p>` +
-    (err ? `<p class="flag">Could not load data: ${esc(err)}.</p>` : '') + (l.length ? `<div class="grid">${l.map(hcard).join('')}</div>` : `<p class="empty">${busy ? 'Scanning…' : 'No candidates match. Loosen the filters or pick another preset.'}</p>`);
+    (err ? `<p class="flag">Could not load data: ${esc(err)}.</p>` : '') + (l.length ? `<div class="grid">${l.map(hcard).join('')}</div>` : `<p class="empty">${busy ? 'Scanning…' : 'No candidates match. Loosen the filters or pick another preset.'}</p>`) + ovw();
 }
 function hblock(r) {
   const h = r.hn, p = r.p, c = cand[r.a], sp = r.sup, mc = p.marketCap ?? p.fdv, fm = fdvMc(p), ratio = fm.ratio, px = +p.priceUsd, rk = risk[r.a];
@@ -333,13 +337,14 @@ ${t.F.map(f => `<p class="flag">⚠ ${esc(f)}</p>`).join('')}
 }
 function csvH() {
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-  const head = ['symbol', 'name', 'token', 'status', 'rejection_reason', 'first_seen', 'interim_rank', 'confidence', 'mcap_usd', 'fdv_usd', 'fdv_mc', 'total_supply', 'supply_source', 'liquidity_usd', 'vol_1h', 'price_usd', 'risk_flags', 'risk_unknown', 'tokenomics_score', 'tokenomics_confidence', 'tokenomics_coverage', 'sources', 'url', 'fetched_at'];
-  const body = hlist().map(r => { const p = r.p, c = cand[r.a], mc = p.marketCap ?? p.fdv; return [p.baseToken.symbol, p.baseToken.name, r.a, c.status, c.reason, new Date(c.t).toISOString(), r.hn.rank, r.hn.conf, mc, p.fdv, fdvMc(p).known ? fdvMc(p).ratio.toFixed(2) : 'unverified', r.sup.total, r.sup.src, p.liquidity?.usd, p.volume?.h1, p.priceUsd, r.checks.filter(x => x.s === 'FAIL').map(x => x.n).join('; '), r.checks.filter(x => x.s === 'UNKNOWN').length, r.tk.score, r.tk.conf, Math.round(r.tk.coverage * 100) + '%', (r.src || []).join('+'), p.url, new Date(fetchedAt).toISOString()].map(q).join(','); });
+  const head = ['symbol', 'name', 'token', 'status', 'rejection_reason', 'first_seen', 'interim_rank', 'confidence', 'mcap_usd', 'fdv_usd', 'fdv_mc', 'total_supply', 'supply_source', 'liquidity_usd', 'vol_1h', 'price_usd', 'risk_flags', 'risk_unknown', 'tokenomics_score', 'tokenomics_confidence', 'tokenomics_coverage', 'sources', 'url', 'gmgn_url', 'fetched_at'];
+  const body = hlist().map(r => { const p = r.p, c = cand[r.a], mc = p.marketCap ?? p.fdv; return [p.baseToken.symbol, p.baseToken.name, r.a, c.status, c.reason, new Date(c.t).toISOString(), r.hn.rank, r.hn.conf, mc, p.fdv, fdvMc(p).known ? fdvMc(p).ratio.toFixed(2) : 'unverified', r.sup.total, r.sup.src, p.liquidity?.usd, p.volume?.h1, p.priceUsd, r.checks.filter(x => x.s === 'FAIL').map(x => x.n).join('; '), r.checks.filter(x => x.s === 'UNKNOWN').length, r.tk.score, r.tk.conf, Math.round(r.tk.coverage * 100) + '%', (r.src || []).join('+'), p.url, gm(r.a), new Date(fetchedAt).toISOString()].map(q).join(','); });
   const u = URL.createObjectURL(new Blob([[head.join(','), ...body].join('\n')], { type: 'text/csv' }));
   Object.assign(document.createElement('a'), { href: u, download: 'hunter-candidates.csv' }).click();
   setTimeout(() => URL.revokeObjectURL(u), 1000);
 }
 /* X Assist (v0.6.0): free and manual. Opens X searches and analyzes text the user pastes; nothing is fetched from X. */
+const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, gm = a => 'https://gmgn.ai/sol/token/' + encodeURIComponent(a), gmw = w => 'https://gmgn.ai/sol/address/' + encodeURIComponent(w);
 const PROMO = /\b(\d{2,4}x|gems?|moon(ing|shot)?|lfg|aping|ape in|send it|last chance|don'?t miss|buy now|guaranteed|presale|airdrop)\b|🚀|💎/i;
 function tokInfo() {
   const r = rows.find(x => x.a === xSel);
@@ -378,7 +383,7 @@ function parsePaste(raw, ca) {
     baseM: baseKnown ? bs.length / hrs : 0, baseA: baseKnown ? au(bs).size / hrs : 0, dup: n ? 1 - new Set(posts.map(p => norm(p.text))).size / n : 0, top: Math.max(0, ...Object.values(per)) / N,
     repeat: Object.keys(per).length ? Object.values(per).filter(x => x > 1).length / Object.keys(per).length : 0, promo: posts.filter(p => PROMO.test(p.text)).length / N,
     link: posts.filter(p => /https?:\/\/|t\.co\/|\b[\w-]+\.(com|io|fun|xyz|app)\b/i.test(p.text)).length / N, ca: ca ? posts.filter(p => p.text.includes(ca)).length : 0,
-    topAuth: Object.entries(per).sort((x, y) => y[1] - x[1]).slice(0, 5), F: [] };
+    topAuth: Object.entries(per).sort((x, y) => y[1] - x[1]).slice(0, 5), rd: posts.slice(0, 5).map(p => [p.h || '?', p.min == null ? 'no time' : Math.round(p.min) + 'm ago', p.text.slice(0, 90)]), F: [] };
   const F = m.F;
   if (!n) F.push('Nothing recognized in the pasted text.');
   else {
@@ -402,6 +407,7 @@ function xres() {
   const m = xRes; if (!m) return xMsg ? `<p class="mute">${esc(xMsg)}</p>` : '';
   return `<h4>Result</h4>${lst([['Posts recognized', `${m.n} (${m.nTimed} with a time, ${m.nAuth} distinct authors)`], ['Mentions 15m / 1h / 6h', `${m.m15} / ${m.m1h} / ${m.m6h}`], ['Unique authors 1h / 6h', `${m.a1} / ${m.a6}`], ['Near-identical posts', pct(m.dup)], ['Top author share', pct(m.top)], ['Repeat authors', pct(m.repeat)], ['Promotional wording', pct(m.promo)], ['Posts with links', pct(m.link)], ['Posts containing the contract address', `${m.ca} of ${m.n}`]])}
 ${m.topAuth.length ? `<p class="mute">Most frequent authors: ${m.topAuth.map(a => esc(a[0]) + ' (' + a[1] + ')').join(', ')}</p>` : ''}${m.F.map(f => `<p class="flag">⚠ ${esc(f)}</p>`).join('')}
+<details><summary>How I read your paste (first 5 posts)</summary><ul class="r">${m.rd.map(x => `<li><span>${esc(x[0])} · ${esc(x[1])}</span><b>${esc(x[2])}</b></li>`).join('')}</ul></details>
 <p class="mute">Parsing is approximate and covers only what you copied. ${m.baseKnown ? '' : 'Too little history for a baseline, so no acceleration credit is given when saved. '}</p>
 <div class="row"><button data-act="xsave">Save as manual snapshot</button></div>${xMsg ? `<p class="mute">${esc(xMsg)}</p>` : ''}`;
 }
@@ -411,8 +417,51 @@ function xview() {
 <label for="xtok">Token</label><select id="xtok"><option value="">Enter manually…</option>${pick.map(r => `<option value="${esc(r.a)}"${r.a === xSel ? ' selected' : ''}>${esc(r.p.baseToken.symbol)} · ${esc(r.p.baseToken.name)}</option>`).join('')}</select>
 ${xSel ? '' : `<label for="xca">Contract address</label><input id="xca" value="${esc(xMan.ca || '')}"><label for="xsym">Ticker (optional)</label><input id="xsym" value="${esc(xMan.sym || '')}"><label for="xname">Name (optional)</label><input id="xname" value="${esc(xMan.name || '')}">`}
 <h4>Search links</h4>${L.length ? `<ul class="r">${L.map(l => `<li><span>${esc(l[0])}</span><b><a href="${esc(l[1])}" target="_blank" rel="noopener noreferrer">Open on X</a></b></li>`).join('')}</ul>` : '<p class="mute">Pick a token or type a contract address, then re-select to refresh links.</p>'}
+${B58.test(t.ca) ? `<h4>Analytics links</h4><ul class="r">${[['DexScreener', rows.find(r => r.a === t.ca)?.p.url || 'https://dexscreener.com/solana/' + t.ca], ['GMGN token page', gm(t.ca)], ['Solscan', 'https://solscan.io/token/' + t.ca], ['GeckoTerminal', 'https://www.geckoterminal.com/solana/tokens/' + t.ca]].map(l => `<li><span>${l[0]}</span><b><a href="${esc(l[1])}" target="_blank" rel="noopener noreferrer">Open</a></b></li>`).join('')}</ul>` : ''}
 <h4>Paste analyzer</h4><p class="mute">On X, open one of the searches, scroll to load posts, drag-select just the posts, copy, and paste here. Sidebars and ads pollute the result, so select carefully.</p>
 <label for="xpaste">Pasted X results</label><textarea id="xpaste" rows="8">${esc(xTxt)}</textarea><div class="row"><button data-act="xan">Analyze paste</button></div>${xres()}`;
+}
+/* v0.7.0: outcome tracking (browser-side), backup/restore. */
+function trackOutcomes() {   // records what happened to every candidate; only observed while the app is open and the token is still in the feed
+  const now = Date.now(); let ch = false;
+  for (const r of rows) {
+    const o = out[r.a], px = +r.p.priceUsd; if (!o || !(px > 0)) continue;
+    o.last = { t: now, px, liq: r.p.liquidity?.usd ?? null }; ch = true;
+    for (const [k, d] of [['d1', 1], ['d7', 7], ['d30', 30]]) if (!o.m[k] && now - o.t0 >= d * 864e5) o.m[k] = { t: now, px, liq: o.last.liq };
+  }
+  if (ch) LS.set('out', out);
+}
+function ovw() {
+  const A = Object.entries(out).map(([a, o]) => ({ a, o })).sort((x, y) => y.o.t0 - x.o.t0), now = Date.now();
+  if (!A.length) return '<h3>Outcomes</h3><p class="mute">Tracking starts when a token first becomes a candidate.</p>';
+  const ch = (o, e) => e && o.px0 > 0 ? e.px / o.px0 - 1 : null, pcs = v => v == null ? '—' : (v >= 0 ? '+' : '') + Math.round(v * 100) + '%';
+  const latest = o => ch(o, o.m.d7 || o.m.d1 || o.last), med = a => { const q = a.slice().sort((x, y) => x - y); return q.length ? q[Math.floor((q.length - 1) / 2)] : null; };
+  const B = [['Rank 85 or more', o => o.rank0 >= 85], ['Rank 70 to 84', o => o.rank0 >= 70 && o.rank0 < 85], ['Rank under 70', o => o.rank0 < 70]];
+  const sum = B.map(([n, f]) => { const v = A.filter(x => f(x.o) && now - x.o.t0 >= 864e5 && latest(x.o) != null).map(x => latest(x.o)); return [n, `${v.length} tokens · median ${pcs(med(v))} · ${v.length ? Math.round(100 * v.filter(x => x > 0).length / v.length) + '% up' : '—'}`]; });
+  const lost = A.filter(x => !x.o.last || now - x.o.last.t > 2 * 864e5).length;
+  return `<h3>Outcomes (your own tracking)</h3><p class="mute">Price change since each token first became a candidate, at the first observation after 1, 7 and 30 days (the 7-day figure, else 1-day, else latest). It is only observed while this app is open and the token is still listed, so it is biased toward survivors. ${lost} of ${A.length} tracked tokens have no data in the last 2 days (possibly delisted or rugged, or simply not seen).</p>
+${lst(sum)}<p class="mute">Small samples and survivorship make this a sanity check on the rank, not proof that it works.</p>
+<details><summary>Latest ${Math.min(25, A.length)} tracked tokens</summary><ul class="r">${A.slice(0, 25).map(({ a, o }) => `<li><span>${esc(o.sym)} · rank ${o.rank0} · ${esc(cand[a]?.status || '—')} · ${new Date(o.t0).toLocaleDateString()}</span><b>1d ${pcs(ch(o, o.m.d1))} · 7d ${pcs(ch(o, o.m.d7))} · 30d ${pcs(ch(o, o.m.d30))} · liq ${pcs(o.last && o.liq0 > 0 && o.last.liq != null ? o.last.liq / o.liq0 - 1 : null)}</b></li>`).join('')}</ul></details>`;
+}
+const BK = { cfg: 'o', watch: 'o', cand: 'o', tk: 'o', alias: 'o', review: 'o', soc: 'o', risk: 'o', hist: 'o', out: 'o', alerts: 'a', sort: 's', hshow: 's', hsort: 's' };
+function bexp() {
+  const data = {}; for (const k of Object.keys(BK)) { const v = LS.get(k, null); if (v != null) data[k] = v; }
+  if (data.cfg) { data.cfg = { ...data.cfg }; delete data.cfg.socialKey; }
+  const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'early-viral-coin-radar', version: BI.version, exportedAt: new Date().toISOString(), data })], { type: 'application/json' }));
+  Object.assign(document.createElement('a'), { href: u, download: `coin-radar-backup-${new Date().toISOString().slice(0, 10)}.json` }).click();
+  setTimeout(() => URL.revokeObjectURL(u), 1000);
+}
+async function importBackup(f) {
+  if (!f) return;
+  try {
+    if (f.size > 5e6) throw new Error('file is larger than 5 MB');
+    const d = JSON.parse(await f.text());
+    if (d?.app !== 'early-viral-coin-radar' || !d.data || typeof d.data !== 'object') throw new Error('not a Coin Radar backup');
+    const ok = (k, v) => BK[k] === 'o' ? v && typeof v === 'object' && !Array.isArray(v) : BK[k] === 'a' ? Array.isArray(v) : typeof v === 'string';
+    if (!confirm('Replace your current local data with this backup?')) return;
+    let n = 0; for (const [k, v] of Object.entries(d.data)) { if (!(k in BK) || !ok(k, v)) continue; if (k === 'cfg') v.socialKey = cfg.socialKey; LS.set(k, v); n++; }
+    impMsg = `Imported ${n} sections. Reloading…`; render(); setTimeout(() => location.reload(), 600);
+  } catch (x) { impMsg = 'Import failed: ' + (x.message || x); render(); }
 }
 /* UI */
 const col = l => ({ INVESTIGATE: 'var(--acc)', WATCH: 'var(--ok)', IGNORE: 'var(--mute)' }[l] || 'var(--bad)');
@@ -465,6 +514,7 @@ function render() {
 <h2>Tokenomics score weights (v${TK_VER})</h2>${f('tkSup', 'Supply structure')}${f('tkFdv', 'FDV / market cap')}${f('tkUnl', 'Unlock risk')}${f('tkIns', 'Insider allocation')}${f('tkUtil', 'Utility and demand')}<h2>Alert rules</h2>${f('alertAccel', 'Mentions vs baseline, at least (×)')}${f('alertGrowth', 'Unique authors vs baseline, at least (×)')}${f('alertMinAuthors', 'Minimum unique authors in 1h')}${f('alertCooldown', 'Cooldown per token (minutes)')}
 <p class="mute">Alerts fire while the app is open. Telegram and email need a scheduled server job and are not included.</p>
 <div class="row"><button data-act="save">Save settings</button><button data-act="reset">Reset to defaults</button></div>
+<h2>Backup</h2><div class="row"><button data-act="bexp">Export backup</button><label class="mute" for="impf">Import backup</label><input id="impf" type="file" accept="application/json"></div><p class="mute">Includes watchlist, candidates, notes, tokenomics entries and outcomes. The X proxy key is never exported. Importing replaces your current data.</p>${impMsg ? `<p class="mute">${esc(impMsg)}</p>` : ''}
 <h2>About</h2><ul class="r"><li><span>Version</span><b>${esc(BI.version)}</b></li><li><span>Build time</span><b>${esc(BI.time || '—')}</b></li><li><span>Build ID</span><b>${esc(BI.id)}</b></li></ul>
 <h4>Release notes</h4><p class="mute" style="white-space:pre-wrap">${esc(String(BI.notes).replace(/`/g, ''))}</p>`;
     return;
@@ -514,7 +564,7 @@ ${hblock(r)}${tkblock(r)}<h4>X attention</h4>${xs}${cfg.social ? '<div class="ro
 <h4>Market</h4>${li([['Pair age', ago(ageMin(p.pairCreatedAt))], ['Liquidity / FDV', `${fmt(p.liquidity?.usd)} / ${fmt(p.fdv)}`], ['Volume 1h / 6h / 24h', `${fmt(p.volume?.h1)} / ${fmt(p.volume?.h6)} / ${fmt(p.volume?.h24)}`], ['1h buys / sells', t.h1 ? t.h1.buys + ' / ' + t.h1.sells : '—'], ['DEX', esc(p.dexId)]])}
 <h4>Overall score breakdown</h4><ul class="r">${r.R.map(x => `<li><span>${esc(x.t)}</span><b>${x.pts >= 0 ? '+' : ''}${x.pts.toFixed(1)}${x.max ? ' / ' + x.max : ''}</b></li>`).join('')}</ul>
 <p class="mute">Points earned over points available (${r.avail} of 50), minus penalties. Components without data are left out, not counted as zero. X attention is scored separately.</p>
-<h4>Sources</h4><p>${ext(esc(p.url), 'DexScreener')} · ${ext('https://solscan.io/token/' + encodeURIComponent(a), 'Solscan')} · ${ext('https://x.com/search?q=' + encodeURIComponent(a) + '&f=live', 'X search by contract')}</p>
+<h4>Sources</h4><p>${ext(esc(p.url), 'DexScreener')} · ${ext('https://solscan.io/token/' + encodeURIComponent(a), 'Solscan')} · ${ext(gm(a), 'GMGN')} · ${ext('https://x.com/search?q=' + encodeURIComponent(a) + '&f=live', 'X search by contract')}</p>
 <p class="mute" style="word-break:break-all">${esc(a)}</p>
 <label for="wstat">Watchlist status</label><select id="wstat">${['Researching', 'Waiting', 'Passed'].map(v => `<option${w?.status === v ? ' selected' : ''}>${v}</option>`).join('')}</select>
 <label for="note">Notes</label><textarea id="note" rows="3">${esc(w?.note || '')}</textarea>
@@ -534,7 +584,7 @@ function csv() {
 }
 async function load() {
   if (busy) return; busy = true; render();
-  try { rows = await discover(); syncCand(); fetchedAt = Date.now(); err = ''; health.dex = { ok: true, t: fetchedAt }; } catch (x) { err = String(x.message || x); health.dex = { ok: false, t: Date.now(), msg: err }; }
+  try { rows = await discover(); syncCand(); trackOutcomes(); fetchedAt = Date.now(); err = ''; health.dex = { ok: true, t: fetchedAt }; } catch (x) { err = String(x.message || x); health.dex = { ok: false, t: Date.now(), msg: err }; }
   busy = false; render();
 }
 async function task(fn, a, sym) {
@@ -551,6 +601,7 @@ document.addEventListener('click', e => {
   if (act === 'csv') return csv();
   if (act === 'scan') return scan();
   if (act === 'hexp') return csvH();
+  if (act === 'bexp') return bexp();
   if (act === 'xan') { xRes = parsePaste(xTxt, tokInfo().ca); xMsg = xTxt.trim() ? '' : 'Paste some X results first.'; return render(); }
   if (act === 'xsave') {
     const t = tokInfo(); if (!t.ca || !xRes || !xRes.nTimed) { xMsg = 'Needs a contract address and posts with recognized times.'; return render(); }
@@ -589,6 +640,7 @@ document.addEventListener('change', e => {
   if (id === 'sort') { sortBy = v; LS.set('sort', v); render(); }
   if (id === 'hshow') { hShow = v; LS.set('hshow', v); render(); }
   if (id === 'hsort') { hSort = v; LS.set('hsort', v); render(); }
+  if (id === 'impf') importBackup(e.target.files[0]);
   if (id === 'xtok') { xSel = v; xRes = null; xMsg = ''; render(); }
   if (id === 'hpre' && PRE[v]) { for (const k of Object.keys(PRE[v])) if (k !== 'name') cfg[k] = PRE[v][k]; LS.set('cfg', cfg); rescore(); syncCand(); render(); }
 });

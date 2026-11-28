@@ -1,4 +1,4 @@
-# Architecture (as of v0.6.0)
+# Architecture (as of v0.7.0)
 
 Static, client-only PWA (no framework, no database). Hosted on Vercel or GitHub Pages from `dist/`, produced by `node scripts/build.js`.
 
@@ -17,7 +17,7 @@ Static, client-only PWA (no framework, no database). Hosted on Vercel or GitHub 
 - **X** via your Worker (optional). Not verified against live data.
 
 ## Storage (browser localStorage only)
-`cfg`, `watch`, `risk`, `soc`, `hist`, `alerts`, `alias`, `review`, `cand` (hunter candidates), `tk` (sourced tokenomics), `sort`, `hshow`, `hsort`.
+`cfg`, `watch`, `risk`, `soc`, `hist`, `alerts`, `alias`, `review`, `cand` (hunter candidates), `tk` (sourced tokenomics), `out` (outcome tracking), `sort`, `hshow`, `hsort`.
 
 ## Secrets
 No provider secret is in client code. The X token is a Worker secret; the optional proxy key is typed by the user and stays in their browser.
@@ -31,3 +31,6 @@ No provider secret is in client code. The X token is a Worker secret; the option
 
 ## X Assist
 Client-side only. Builds x.com search URLs and parses pasted text (handle line followed by a time token starts a post; fallback splits on blank lines). Saves optional `soc` records with `source: "manual-paste"` and an `unk` list of fields that are unknown.
+
+## Outcomes and backup
+`out[address]` stores first-seen price, rank and liquidity plus first observations after 1/7/30 days. Backup whitelist is `BK` in `app.js`; the X proxy key is excluded from exports. GMGN is link-only (`gmgn.ai/sol/token/<mint>` and `gmgn.ai/sol/address/<wallet>`).

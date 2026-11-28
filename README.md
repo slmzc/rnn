@@ -1,4 +1,4 @@
-# Early Viral Coin Radar v0.6.0
+# Early Viral Coin Radar v0.7.0
 
 Static PWA that ranks new Solana tokens into an investigation queue. Research tool only: no wallets, signing or trading, and a score never means a token is safe. See `CHANGELOG.md`.
 
@@ -32,3 +32,6 @@ Before merging a release: `git checkout -b dev/v0.3.0`, test on a Vercel preview
 
 ## X Assist (v0.6.0)
 Free manual X research: search-link generator plus a Paste Analyzer. For paid, automated data use the Worker (see "X attention"). Costs per X docs at the time of writing: $0.005 per post read, $0.010 per user read, $0.005 per Counts request; check the Developer Console.
+
+## v0.7.0 additions
+GMGN links (token and wallet pages), outcome tracking in the Hunter tab, and JSON backup/restore in Settings. Back up before clearing browser data; all state lives in this browser.

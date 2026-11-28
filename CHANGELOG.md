@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0] - 2026-11-28
+- GMGN links: GMGN token page in token detail, in X Assist (new "Analytics links" list with DexScreener, GMGN, Solscan, GeckoTerminal) and in the Hunter CSV; GMGN wallet pages for the largest unidentified holders. Links only; no GMGN data is fetched (its API needs a key).
+- Outcome tracking: every candidate is recorded at first sight (price, rank, liquidity) and re-observed while the app is open; the Hunter tab shows 1/7/30-day changes and a rank-bucket summary with survivorship warnings.
+- Backup: export and import of your watchlist, candidates, notes, tokenomics entries and outcomes as a JSON file. The X proxy key is never exported; imports are validated and replace current data after confirmation.
+- Paste Analyzer: a "How I read your paste" panel shows the first parsed posts so you can verify the parser.
+- Discovery keeps the 150 most recent candidates (last 31 days) refreshed so outcomes can be observed.
+
 ## [0.6.0] - 2026-11-28
 - Added X Assist, a free and manual way to research a token on X without the paid API: one-click X search links (contract address, ticker, name, last hour, without reposts, with links, 5+ likes, replies) and a Paste Analyzer for text you copy from X search results.
 - The Paste Analyzer reports mentions per window, distinct authors, near-identical posts, top-author share, repeat authors, promotional wording, link share and contract-address share, with plain-language warnings. Parsing is approximate and covers only what was pasted.
