@@ -183,6 +183,8 @@ const PRE = {
   micro: { name: 'Micro caps ($0.5M–$5M)', hMcMin: 5e5, hMcMax: 5e6, hSupMin: 1e7, hSupMax: 5e9, hLiqMin: 2.5e4, hFdvMax: 3 }
 };
 const STAT = ['New', 'Research', 'Watch', 'High Priority', 'Rejected', 'Archived'];
+// DexScreener often reports market cap = FDV when circulating supply is unknown, so a ratio of ~1.00 is unverified, not "no dilution".
+const fdvMc = p => { const mc = p.marketCap, fd = p.fdv; return mc > 0 && fd > 0 ? { ratio: fd / mc, known: Math.abs(fd / mc - 1) > 0.005 } : { ratio: null, known: false }; };
 const compact = n => n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : Number(n).toFixed(0);
 const fmtPx = v => v < 0.01 ? v.toPrecision(3) : v.toFixed(4);
 const lst = l => `<ul class="r">${l.map(x => `<li><span>${x[0]}</span><b>${x[1]}</b></li>`).join('')}</ul>`;
@@ -191,16 +193,17 @@ function supplyOf(p, rk) {   // total supply: on-chain when checked, otherwise a
   return rk?.supply > 0 ? { total: rk.supply, src: 'on-chain', circ, derived: d } : { total: d, src: d ? 'derived' : 'unknown', circ };
 }
 function hunter(r) {
-  const p = r.p, mc = p.marketCap ?? p.fdv, liq = p.liquidity?.usd, sp = r.sup.total, ratio = p.fdv && mc ? p.fdv / mc : null, R = [], rk = risk[r.a];
+  const p = r.p, mc = p.marketCap ?? p.fdv, liq = p.liquidity?.usd, sp = r.sup.total, fm = fdvMc(p), ratio = fm.known ? fm.ratio : null, R = [], rk = risk[r.a]; let na = false;
   const fit = { mc: mc >= cfg.hMcMin && mc <= cfg.hMcMax, sup: sp >= cfg.hSupMin && sp <= cfg.hSupMax, liq: liq >= cfg.hLiqMin };
   const add = (t, pts, max) => R.push({ t, pts, max });
   add(`Market cap ${fmt(mc)} vs band ${fmt(cfg.hMcMin)}–${fmt(cfg.hMcMax)}`, fit.mc ? 10 : 0, 10);
   add(sp ? `Total supply ${compact(sp)} (${r.sup.src}) vs ${compact(cfg.hSupMin)}–${compact(cfg.hSupMax)}` : 'Total supply unknown', fit.sup ? 10 : 0, 10);
   add(`Liquidity ${fmt(liq)} vs minimum ${fmt(cfg.hLiqMin)}`, fit.liq ? 10 : 0, 10);
-  add(ratio ? `FDV / market cap ${ratio.toFixed(2)}× (preferred ${cfg.hFdvMax}× or below)` : 'FDV / market cap unknown', ratio ? 10 * cl(cfg.hFdvMax / ratio) : 0, 10);
+  if (ratio) add(`FDV / market cap ${ratio.toFixed(2)}× (preferred ${cfg.hFdvMax}× or below)`, 10 * cl(cfg.hFdvMax / ratio), 10);
+  else { na = true; R.push({ t: 'FDV / market cap unverified (market cap equals FDV or is missing): not scored', pts: 0, max: 0, na: true }); }
   add('Market momentum and depth', r.mkFrac * 30, 30);
   add('Project links', r.R.find(x => x.max === 10)?.pts || 0, 10);   // reuses the overall score's project-links component
-  let av = 80; if (rk) { av += 20; add('On-chain: authorities and top-10 holders', r.R.find(x => x.max === 20)?.pts || 0, 20); }
+  let av = na ? 70 : 80; if (rk) { av += 20; add('On-chain: authorities and top-10 holders', r.R.find(x => x.max === 20)?.pts || 0, 20); }
   return { rank: cl(Math.round(100 * R.reduce((s, x) => s + x.pts, 0) / av), 0, 100), R, fit, conf: rk && r.sup.src === 'on-chain' ? 'Medium' : 'Low', inBand: fit.mc && fit.sup && fit.liq };
 }
 function syncCand() {   // one record per token address; created the first time a token passes the hard filters
@@ -209,18 +212,18 @@ function syncCand() {   // one record per token address; created the first time 
   if (ch) LS.set('cand', cand);
 }
 function hlist() {
-  const act = ['New', 'Research', 'Watch', 'High Priority'], keep = ['Research', 'Watch', 'High Priority'], mc = r => r.p.marketCap ?? r.p.fdv ?? 0, rt = r => r.p.fdv && mc(r) ? r.p.fdv / mc(r) : 99;
+  const act = ['New', 'Research', 'Watch', 'High Priority'], keep = ['Research', 'Watch', 'High Priority'], mc = r => r.p.marketCap ?? r.p.fdv ?? 0, rt = r => { const f = fdvMc(r.p); return f.known ? f.ratio : 99; };
   const l = rows.filter(r => { const c = cand[r.a]; if (!c) return false; if (hShow === 'all') return true; if (hShow === 'active') return act.includes(c.status) && (r.hn.inBand || keep.includes(c.status)); return c.status === hShow; });
   const k = { rank: r => r.hn.rank, mcap: mc, liq: r => r.p.liquidity?.usd || 0, new: r => cand[r.a].t, fdv: r => -rt(r) }[hSort] || (r => r.hn.rank), bad = r => r.label === 'HIGH RISK' || r.label === 'REJECT';
   return l.sort((x, y) => bad(x) - bad(y) || k(y) - k(x));
 }
 function hcard(r) {
-  const p = r.p, b = p.baseToken, h = r.hn, c = cand[r.a], mc = p.marketCap ?? p.fdv, ratio = p.fdv && mc ? p.fdv / mc : null, bad = r.label === 'HIGH RISK' || r.label === 'REJECT';
+  const p = r.p, b = p.baseToken, h = r.hn, c = cand[r.a], mc = p.marketCap ?? p.fdv, fm = fdvMc(p), ratio = fm.known ? fm.ratio : null, bad = r.label === 'HIGH RISK' || r.label === 'REJECT';
   return `<article class="card" tabindex="0" data-a="${esc(r.a)}">
 <div class="ring" style="--s:${h.rank};--c:${bad ? 'var(--bad)' : 'var(--acc)'}"><b>${h.rank}</b></div>
 <div class="mid"><h3>${esc(b.symbol)} <small>${esc(b.name)}</small></h3>
 <p class="chips"><span class="chip ${c.status === 'High Priority' ? 'INVESTIGATE' : c.status === 'Rejected' ? 'bad' : ''}">${esc(c.status)}</span>${bad ? `<span class="chip bad">${r.label}</span>` : ''}<span class="chip">${h.conf} confidence</span>${h.inBand ? '' : '<span class="chip warn">outside filters</span>'}${riskChip(r)}</p>
-<dl><div><dt>Mkt cap</dt><dd>${fmt(mc)}</dd></div><div><dt>Supply</dt><dd>${r.sup.total ? compact(r.sup.total) + (r.sup.src === 'derived' ? '*' : '') : '—'}</dd></div><div><dt>Liquidity</dt><dd>${fmt(p.liquidity?.usd)}</dd></div><div><dt>FDV/MC</dt><dd>${ratio ? ratio.toFixed(2) + '×' : '—'}</dd></div></dl></div>
+<dl><div><dt>Mkt cap</dt><dd>${fmt(mc)}</dd></div><div><dt>Supply</dt><dd>${r.sup.total ? compact(r.sup.total) + (r.sup.src === 'derived' ? '*' : '') : '—'}</dd></div><div><dt>Liquidity</dt><dd>${fmt(p.liquidity?.usd)}</dd></div><div><dt>FDV/MC</dt><dd>${ratio ? ratio.toFixed(2) + '×' : 'unverified'}</dd></div></dl></div>
 <button class="star" data-star="${esc(r.a)}" aria-label="${watch[r.a] ? 'Remove from' : 'Add to'} watchlist">${watch[r.a] ? '★' : '☆'}</button></article>`;
 }
 function hview() {
@@ -233,7 +236,7 @@ function hview() {
     (err ? `<p class="flag">Could not load data: ${esc(err)}.</p>` : '') + (l.length ? `<div class="grid">${l.map(hcard).join('')}</div>` : `<p class="empty">${busy ? 'Scanning…' : 'No candidates match. Loosen the filters or pick another preset.'}</p>`);
 }
 function hblock(r) {
-  const h = r.hn, p = r.p, c = cand[r.a], sp = r.sup, mc = p.marketCap ?? p.fdv, ratio = p.fdv && mc ? p.fdv / mc : null, px = +p.priceUsd, rk = risk[r.a];
+  const h = r.hn, p = r.p, c = cand[r.a], sp = r.sup, mc = p.marketCap ?? p.fdv, fm = fdvMc(p), ratio = fm.ratio, px = +p.priceUsd, rk = risk[r.a];
   const SL = { dp: 'DexScreener latest profiles', db: 'DexScreener latest boosts', dt: 'DexScreener top boosts', gt: 'GeckoTerminal trending pools', gn: 'GeckoTerminal new pools', wl: 'Your watchlist or candidates' };
   const sc = px > 0 && mc > 0 ? [5, 10, 20, 50].map(n => [`${n}×`, `${fmt(mc * n)} cap · ${fmtPx(px * n)} · ${fmt(cfg.hCapital)} → ${fmt(cfg.hCapital * n)}`]) : [];
   const mis = sp.src === 'on-chain' && sp.derived && Math.abs(sp.derived / sp.total - 1) > .1 ? `<p class="flag">Supply mismatch: DexScreener-derived ${compact(sp.derived)} vs on-chain ${compact(sp.total)}.</p>` : '';
@@ -242,15 +245,15 @@ function hblock(r) {
 <label for="hstat">Candidate status</label><select id="hstat">${STAT.map(s => `<option${(c?.status || 'New') === s ? ' selected' : ''}>${s}</option>`).join('')}</select>
 <label for="hreason">Rejection reason (required for Rejected)</label><input id="hreason" list="hr" value="${esc(c?.reason || '')}"><datalist id="hr">${why.map(w => `<option value="${w}">`).join('')}</datalist>
 <div class="row"><button data-act="hstat">Save status</button></div>
-<ul class="r">${h.R.map(x => `<li><span>${esc(x.t)}</span><b>${x.pts.toFixed(1)} / ${x.max}</b></li>`).join('')}</ul>${mis}
-${lst([['Total supply', sp.total ? `${compact(sp.total)} (${sp.src === 'on-chain' ? 'on-chain, verified' : 'estimate: FDV ÷ price, unverified'})` : 'UNKNOWN'], ['Circulating (estimate)', sp.circ ? compact(sp.circ) + ' (DexScreener often sets market cap = FDV)' : 'UNKNOWN'], ['FDV / market cap', ratio ? ratio.toFixed(2) + '×' : 'UNKNOWN'], ['Price', px > 0 ? '$' + fmtPx(px) : '—']])}
+<ul class="r">${h.R.map(x => `<li><span>${esc(x.t)}</span><b>${x.na ? 'not scored' : x.pts.toFixed(1) + ' / ' + x.max}</b></li>`).join('')}</ul>${mis}
+${lst([['Total supply', sp.total ? `${compact(sp.total)} (${sp.src === 'on-chain' ? 'on-chain, verified' : 'estimate: FDV ÷ price, unverified'})` : 'UNKNOWN'], ['Circulating (estimate)', sp.circ ? compact(sp.circ) + ' (DexScreener often sets market cap = FDV)' : 'UNKNOWN'], ['FDV / market cap', ratio ? ratio.toFixed(2) + '×' + (fm.known ? '' : ' (unverified: market cap equals FDV)') : 'UNKNOWN'], ['Price', px > 0 ? '$' + fmtPx(px) : '—']])}
 <p class="mute">Illustrative arithmetic, not a forecast. It ignores dilution, slippage, fees and exit liquidity (liquidity is ${mc && p.liquidity?.usd ? ((p.liquidity.usd / mc) * 100).toFixed(1) + '% of market cap' : 'unknown'}).</p>${lst(sc)}
 <p class="mute">First seen ${c ? new Date(c.t).toLocaleString() : '—'} · market data ${fetchedAt ? new Date(fetchedAt).toLocaleTimeString() : '—'} · on-chain ${rk ? new Date(rk.t).toLocaleTimeString() : 'not checked'}<br>Found via: ${(r.src || []).map(x => SL[x]).filter(Boolean).join(', ') || '—'}. Market data: DexScreener pairs API.</p>`;
 }
 function csvH() {
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const head = ['symbol', 'name', 'token', 'status', 'rejection_reason', 'first_seen', 'interim_rank', 'confidence', 'mcap_usd', 'fdv_usd', 'fdv_mc', 'total_supply', 'supply_source', 'liquidity_usd', 'vol_1h', 'price_usd', 'risk_flags', 'risk_unknown', 'sources', 'url', 'fetched_at'];
-  const body = hlist().map(r => { const p = r.p, c = cand[r.a], mc = p.marketCap ?? p.fdv; return [p.baseToken.symbol, p.baseToken.name, r.a, c.status, c.reason, new Date(c.t).toISOString(), r.hn.rank, r.hn.conf, mc, p.fdv, p.fdv && mc ? (p.fdv / mc).toFixed(2) : '', r.sup.total, r.sup.src, p.liquidity?.usd, p.volume?.h1, p.priceUsd, r.checks.filter(x => x.s === 'FLAG').map(x => x.n).join('; '), r.checks.filter(x => x.s === 'UNKNOWN').length, (r.src || []).join('+'), p.url, new Date(fetchedAt).toISOString()].map(q).join(','); });
+  const body = hlist().map(r => { const p = r.p, c = cand[r.a], mc = p.marketCap ?? p.fdv; return [p.baseToken.symbol, p.baseToken.name, r.a, c.status, c.reason, new Date(c.t).toISOString(), r.hn.rank, r.hn.conf, mc, p.fdv, fdvMc(p).known ? fdvMc(p).ratio.toFixed(2) : 'unverified', r.sup.total, r.sup.src, p.liquidity?.usd, p.volume?.h1, p.priceUsd, r.checks.filter(x => x.s === 'FLAG').map(x => x.n).join('; '), r.checks.filter(x => x.s === 'UNKNOWN').length, (r.src || []).join('+'), p.url, new Date(fetchedAt).toISOString()].map(q).join(','); });
   const u = URL.createObjectURL(new Blob([[head.join(','), ...body].join('\n')], { type: 'text/csv' }));
   Object.assign(document.createElement('a'), { href: u, download: 'hunter-candidates.csv' }).click();
   setTimeout(() => URL.revokeObjectURL(u), 1000);

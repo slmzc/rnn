@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.1] - 2026-11-28
+- Fixed: Hunter rank no longer awards the FDV/market cap points when the ratio is unverified. DexScreener frequently reports market cap equal to FDV, so a 1.00x ratio is now shown as "unverified" and excluded from the rank (the rank is scaled over the checks that have data). Ranks of tokens that previously looked alike now spread out.
+- CSV export writes "unverified" instead of 1.00 in that case; FDV/MC sorting puts unverified tokens last.
+- Known limitation unchanged: real circulating supply needs a tokenomics source (roadmap M2).
+
 ## [0.3.0] - 2026-11-28
 - Added the 50x Opportunity Hunter tab (roadmap M1), separate from Radar: configurable filters (market cap, total supply, liquidity, preferred FDV/market cap), three presets, interim ranking with breakdown, sorting, statuses (New, Research, Watch, High Priority, Rejected, Archived), rejection reasons, one record per token address, Watchlist integration, CSV export, timestamps and data-source references, 5x/10x/20x/50x scenarios.
 - Discovery now also uses DexScreener top boosts and GeckoTerminal trending/new pools (extra token addresses only; market data still comes from DexScreener).

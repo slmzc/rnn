@@ -1,4 +1,4 @@
-# Early Viral Coin Radar v0.3.0
+# Early Viral Coin Radar v0.3.1
 
 Static PWA that ranks new Solana tokens into an investigation queue. Research tool only: no wallets, signing or trading, and a score never means a token is safe. See `CHANGELOG.md`.
 
