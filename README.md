@@ -1,4 +1,4 @@
-# Early Viral Coin Radar v0.2.0
+# Early Viral Coin Radar v0.3.0
 
 Static PWA that ranks new Solana tokens into an investigation queue. Research tool only: no wallets, signing or trading, and a score never means a token is safe. See `CHANGELOG.md`.
 
@@ -25,3 +25,7 @@ How it works: one query per token (contract address plus token name and your ver
 - Alerts fire only while the app is open. Telegram/email need a scheduled server job (not included).
 - Lock/burn evidence, creator holdings, sell simulation and wallet clustering remain UNKNOWN. Holder concentration includes pool vaults.
 - Discovery relies on DexScreener profiles/boosts, so it is biased toward tokens whose teams registered a profile.
+
+## 50x Opportunity Hunter (v0.3.0)
+Own tab with configurable screening (default $5M–$10M market cap, 100M–1B supply, $100K liquidity, FDV/MC preferred at 2× or below). Candidates carry a status and are kept one per token. Details: `docs/ARCHITECTURE.md`; release checks: `docs/REGRESSION.md`.
+Before merging a release: `git checkout -b dev/v0.3.0`, test on a Vercel preview, then merge and `git tag v0.3.0`. Roadmap milestones M2–M13 are not built yet.

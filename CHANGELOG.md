@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0] - 2026-11-28
+- Added the 50x Opportunity Hunter tab (roadmap M1), separate from Radar: configurable filters (market cap, total supply, liquidity, preferred FDV/market cap), three presets, interim ranking with breakdown, sorting, statuses (New, Research, Watch, High Priority, Rejected, Archived), rejection reasons, one record per token address, Watchlist integration, CSV export, timestamps and data-source references, 5x/10x/20x/50x scenarios.
+- Discovery now also uses DexScreener top boosts and GeckoTerminal trending/new pools (extra token addresses only; market data still comes from DexScreener).
+- Total supply shown as an estimate (FDV / price) and replaced by the on-chain value after the on-chain check; mismatches over 10% are flagged.
+- Added docs/ARCHITECTURE.md and docs/REGRESSION.md (roadmap M0).
+- Limitations: interim rank is not the Opportunity Score (M8) and never estimates the chance of 50x; discovery is not the whole chain; GeckoTerminal browser access unverified.
+
 ## [0.2.1] - 2026-11-28
 - Settings: added a "Provider status" heading; release notes no longer show stray backticks.
 - Radar and Watchlist: added a sort control (score, newest, liquidity, 1h volume), remembered between visits.

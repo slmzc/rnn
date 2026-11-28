@@ -7,12 +7,12 @@ const LS = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
 const DEF = { minLiq: 10000, minAgeMin: 15, maxAgeH: 72, minMcap: 50000, maxMcap: 2000000,
-  rpc: 'https://api.mainnet-beta.solana.com', social: '', socialKey: '', scanTop: 8, alertAccel: 3, alertGrowth: 2, alertMinAuthors: 15, alertCooldown: 60 };
+  rpc: 'https://api.mainnet-beta.solana.com', social: '', socialKey: '', scanTop: 8, alertAccel: 3, alertGrowth: 2, alertMinAuthors: 15, alertCooldown: 60, hMcMin: 5e6, hMcMax: 1e7, hSupMin: 1e8, hSupMax: 1e9, hLiqMin: 1e5, hFdvMax: 2, hCapital: 1000 };
 const DS = 'https://api.dexscreener.com';
 let cfg = { ...DEF, ...LS.get('cfg', {}) }, watch = LS.get('watch', {}), risk = LS.get('risk', {}), soc = LS.get('soc', {});
 let rows = [], tab = 'radar', fetchedAt = 0, err = '', hidden = 0, openAddr = null, busy = false, scanning = false;
 const BI = window.BUILD_INFO || { version: 'unbuilt', time: '', id: 'local', notes: 'Run node scripts/build.js to inject version metadata.' };
-let sortBy = LS.get('sort', 'score'), hist = LS.get('hist', {}), alerts = LS.get('alerts', []), alias = LS.get('alias', {}), review = LS.get('review', {}), health = {}, scanMsg = '';
+let sortBy = LS.get('sort', 'score'), cand = LS.get('cand', {}), hShow = LS.get('hshow', 'active'), hSort = LS.get('hsort', 'rank'), hist = LS.get('hist', {}), alerts = LS.get('alerts', []), alias = LS.get('alias', {}), review = LS.get('review', {}), health = {}, scanMsg = '';
 
 const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const fmt = n => n == null ? '—' : n >= 1e6 ? '$' + (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? '$' + (n / 1e3).toFixed(1) + 'K' : '$' + n.toFixed(0);
@@ -29,21 +29,25 @@ async function j(url, opt) {
 }
 
 /* M2: discovery. Latest DexScreener profiles + boosts on Solana, then pair metrics. */
+const SKIP = new Set(['So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB']);
 async function discover() {
-  const [p, b] = await Promise.allSettled([j(DS + '/token-profiles/latest/v1'), j(DS + '/token-boosts/latest/v1')]);
+  const GT = 'https://api.geckoterminal.com/api/v2/networks/solana/';
+  const [p, b, tb, gt, gn] = await Promise.allSettled([j(DS + '/token-profiles/latest/v1'), j(DS + '/token-boosts/latest/v1'), j(DS + '/token-boosts/top/v1'), j(GT + 'trending_pools'), j(GT + 'new_pools')]);
   if (p.status === 'rejected' && b.status === 'rejected') throw p.reason;
-  const sol = a => (a.status === 'fulfilled' && Array.isArray(a.value) ? a.value : []).filter(x => x.chainId === 'solana' && x.tokenAddress);
-  const boosts = sol(b), boosted = new Set(boosts.map(x => x.tokenAddress));
-  const addrs = [...new Set([...sol(p), ...boosts].map(x => x.tokenAddress).concat(Object.keys(watch)))];
-  const chunks = [];
+  const sol = a => (a.status === 'fulfilled' && Array.isArray(a.value) ? a.value : []).filter(x => x.chainId === 'solana' && x.tokenAddress).map(x => x.tokenAddress);
+  const gta = a => (a.status === 'fulfilled' ? a.value?.data || [] : []).map(x => String(x.relationships?.base_token?.data?.id || '').replace(/^solana_/, '')).filter(Boolean);
+  const srcs = {}, tag = (l, t) => l.forEach(a => { if (!SKIP.has(a)) (srcs[a] ||= new Set()).add(t); }), boosts = sol(b);
+  tag(sol(p), 'dp'); tag(boosts, 'db'); tag(sol(tb), 'dt'); tag(gta(gt), 'gt'); tag(gta(gn), 'gn'); tag(Object.keys(watch).concat(Object.keys(cand)), 'wl');
+  health.gt = gt.status === 'fulfilled' || gn.status === 'fulfilled' ? { ok: true, t: Date.now() } : { ok: false, t: Date.now(), msg: String(gt.reason?.message || gt.reason) };
+  const boosted = new Set(boosts), addrs = Object.keys(srcs), chunks = [];
   for (let i = 0; i < addrs.length; i += 30) chunks.push(addrs.slice(i, i + 30));
   const res = await Promise.allSettled(chunks.map(c => j(`${DS}/tokens/v1/solana/${c.join(',')}`)));
   const best = {};
   for (const r of res) if (r.status === 'fulfilled' && Array.isArray(r.value)) for (const pr of r.value) {
-    const a = pr.baseToken?.address;                       // one row per token: keep the deepest pool
+    const a = pr.baseToken?.address;                       // one row per token (duplicate prevention): keep the deepest pool
     if (a && (!best[a] || (pr.liquidity?.usd || 0) > (best[a].liquidity?.usd || 0))) best[a] = pr;
   }
-  return Object.values(best).map(pr => build(pr, boosted.has(pr.baseToken.address)));
+  return Object.values(best).map(pr => build(pr, boosted.has(pr.baseToken.address), [...(srcs[pr.baseToken.address] || [])]));
 }
 
 /* M5: explainable score. Only components with data count; missing data never adds points. */
@@ -82,8 +86,8 @@ function score(p, boosted, rk) {
   if (!(liq >= cfg.minLiq)) label = 'REJECT';
   return { total, conf, label, R, flags, avail: av, mkFrac, checks: checks(p, rk) };
 }
-const build = (p, boosted) => { const a = p.baseToken.address, o = { a, p, boosted, ...score(p, boosted, risk[a]) }; o.att = attention(o); return o; };
-const rescore = () => { rows = rows.map(r => build(r.p, r.boosted)); };
+const build = (p, boosted, src = []) => { const a = p.baseToken.address, o = { a, p, boosted, src, ...score(p, boosted, risk[a]) }; o.att = attention(o); o.sup = supplyOf(p, risk[a]); o.hn = hunter(o); return o; };
+const rescore = () => { rows = rows.map(r => build(r.p, r.boosted, r.src)); };
 
 /* M4: on-chain checks straight from a Solana RPC (UNKNOWN until run). */
 async function rpc(method, params) {
@@ -96,7 +100,7 @@ async function runRisk(a) {
   const i = acc?.value?.data?.parsed?.info;
   if (!i) throw new Error('Not a readable SPL token mint');
   const total = Number(sup.value.amount), top = big.value.slice(0, 10).reduce((s, x) => s + Number(x.amount), 0);
-  risk[a] = { t: Date.now(), mint: i.mintAuthority || null, freeze: i.freezeAuthority || null, top10: total ? top / total : null };
+  risk[a] = { t: Date.now(), mint: i.mintAuthority || null, freeze: i.freezeAuthority || null, top10: total ? top / total : null, supply: Number(sup.value.uiAmountString) || total / 10 ** (sup.value.decimals || 0) };
   LS.set('risk', risk); health.rpc = { ok: true, t: Date.now() };
 }
 /* M3 stub: optional proxy you host (e.g. a Cloudflare Worker holding the X API key). */
@@ -172,6 +176,85 @@ async function scan() {
   scanning = false; render();
 }
 
+/* M1: 50x Opportunity Hunter. Interim rank only; the unified Opportunity Score arrives in M8. */
+const PRE = {
+  default: { name: '50x default ($5M–$10M)', hMcMin: 5e6, hMcMax: 1e7, hSupMin: 1e8, hSupMax: 1e9, hLiqMin: 1e5, hFdvMax: 2 },
+  wide: { name: 'Wider net ($1M–$25M)', hMcMin: 1e6, hMcMax: 2.5e7, hSupMin: 5e7, hSupMax: 5e9, hLiqMin: 5e4, hFdvMax: 3 },
+  micro: { name: 'Micro caps ($0.5M–$5M)', hMcMin: 5e5, hMcMax: 5e6, hSupMin: 1e7, hSupMax: 5e9, hLiqMin: 2.5e4, hFdvMax: 3 }
+};
+const STAT = ['New', 'Research', 'Watch', 'High Priority', 'Rejected', 'Archived'];
+const compact = n => n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : Number(n).toFixed(0);
+const fmtPx = v => v < 0.01 ? v.toPrecision(3) : v.toFixed(4);
+const lst = l => `<ul class="r">${l.map(x => `<li><span>${x[0]}</span><b>${x[1]}</b></li>`).join('')}</ul>`;
+function supplyOf(p, rk) {   // total supply: on-chain when checked, otherwise an estimate of FDV ÷ price
+  const px = +p.priceUsd, fd = p.fdv, mc = p.marketCap ?? p.fdv, d = px > 0 && fd > 0 ? fd / px : null, circ = px > 0 && mc > 0 ? mc / px : null;
+  return rk?.supply > 0 ? { total: rk.supply, src: 'on-chain', circ, derived: d } : { total: d, src: d ? 'derived' : 'unknown', circ };
+}
+function hunter(r) {
+  const p = r.p, mc = p.marketCap ?? p.fdv, liq = p.liquidity?.usd, sp = r.sup.total, ratio = p.fdv && mc ? p.fdv / mc : null, R = [], rk = risk[r.a];
+  const fit = { mc: mc >= cfg.hMcMin && mc <= cfg.hMcMax, sup: sp >= cfg.hSupMin && sp <= cfg.hSupMax, liq: liq >= cfg.hLiqMin };
+  const add = (t, pts, max) => R.push({ t, pts, max });
+  add(`Market cap ${fmt(mc)} vs band ${fmt(cfg.hMcMin)}–${fmt(cfg.hMcMax)}`, fit.mc ? 10 : 0, 10);
+  add(sp ? `Total supply ${compact(sp)} (${r.sup.src}) vs ${compact(cfg.hSupMin)}–${compact(cfg.hSupMax)}` : 'Total supply unknown', fit.sup ? 10 : 0, 10);
+  add(`Liquidity ${fmt(liq)} vs minimum ${fmt(cfg.hLiqMin)}`, fit.liq ? 10 : 0, 10);
+  add(ratio ? `FDV / market cap ${ratio.toFixed(2)}× (preferred ${cfg.hFdvMax}× or below)` : 'FDV / market cap unknown', ratio ? 10 * cl(cfg.hFdvMax / ratio) : 0, 10);
+  add('Market momentum and depth', r.mkFrac * 30, 30);
+  add('Project links', r.R.find(x => x.max === 10)?.pts || 0, 10);   // reuses the overall score's project-links component
+  let av = 80; if (rk) { av += 20; add('On-chain: authorities and top-10 holders', r.R.find(x => x.max === 20)?.pts || 0, 20); }
+  return { rank: cl(Math.round(100 * R.reduce((s, x) => s + x.pts, 0) / av), 0, 100), R, fit, conf: rk && r.sup.src === 'on-chain' ? 'Medium' : 'Low', inBand: fit.mc && fit.sup && fit.liq };
+}
+function syncCand() {   // one record per token address; created the first time a token passes the hard filters
+  let ch = false;
+  for (const r of rows) if (!cand[r.a] && r.hn.inBand) { cand[r.a] = { status: 'New', reason: '', t: Date.now() }; ch = true; }
+  if (ch) LS.set('cand', cand);
+}
+function hlist() {
+  const act = ['New', 'Research', 'Watch', 'High Priority'], keep = ['Research', 'Watch', 'High Priority'], mc = r => r.p.marketCap ?? r.p.fdv ?? 0, rt = r => r.p.fdv && mc(r) ? r.p.fdv / mc(r) : 99;
+  const l = rows.filter(r => { const c = cand[r.a]; if (!c) return false; if (hShow === 'all') return true; if (hShow === 'active') return act.includes(c.status) && (r.hn.inBand || keep.includes(c.status)); return c.status === hShow; });
+  const k = { rank: r => r.hn.rank, mcap: mc, liq: r => r.p.liquidity?.usd || 0, new: r => cand[r.a].t, fdv: r => -rt(r) }[hSort] || (r => r.hn.rank), bad = r => r.label === 'HIGH RISK' || r.label === 'REJECT';
+  return l.sort((x, y) => bad(x) - bad(y) || k(y) - k(x));
+}
+function hcard(r) {
+  const p = r.p, b = p.baseToken, h = r.hn, c = cand[r.a], mc = p.marketCap ?? p.fdv, ratio = p.fdv && mc ? p.fdv / mc : null, bad = r.label === 'HIGH RISK' || r.label === 'REJECT';
+  return `<article class="card" tabindex="0" data-a="${esc(r.a)}">
+<div class="ring" style="--s:${h.rank};--c:${bad ? 'var(--bad)' : 'var(--acc)'}"><b>${h.rank}</b></div>
+<div class="mid"><h3>${esc(b.symbol)} <small>${esc(b.name)}</small></h3>
+<p class="chips"><span class="chip ${c.status === 'High Priority' ? 'INVESTIGATE' : c.status === 'Rejected' ? 'bad' : ''}">${esc(c.status)}</span>${bad ? `<span class="chip bad">${r.label}</span>` : ''}<span class="chip">${h.conf} confidence</span>${h.inBand ? '' : '<span class="chip warn">outside filters</span>'}${riskChip(r)}</p>
+<dl><div><dt>Mkt cap</dt><dd>${fmt(mc)}</dd></div><div><dt>Supply</dt><dd>${r.sup.total ? compact(r.sup.total) + (r.sup.src === 'derived' ? '*' : '') : '—'}</dd></div><div><dt>Liquidity</dt><dd>${fmt(p.liquidity?.usd)}</dd></div><div><dt>FDV/MC</dt><dd>${ratio ? ratio.toFixed(2) + '×' : '—'}</dd></div></dl></div>
+<button class="star" data-star="${esc(r.a)}" aria-label="${watch[r.a] ? 'Remove from' : 'Add to'} watchlist">${watch[r.a] ? '★' : '☆'}</button></article>`;
+}
+function hview() {
+  const l = hlist(), f = (k, lb) => `<label for="${k}">${lb}</label><input id="${k}" type="number" value="${cfg[k]}">`;
+  const cur = Object.keys(PRE).find(k => Object.keys(PRE[k]).every(x => x === 'name' || cfg[x] === PRE[k][x])) || 'custom';
+  const opt = (v, t, s) => `<option value="${v}"${s === v ? ' selected' : ''}>${t}</option>`;
+  return `<h2>50x Opportunity Hunter</h2><div class="bar"><button data-act="refresh"${busy ? ' disabled' : ''}>${busy ? 'Refreshing…' : 'Refresh'}</button><label class="mute" for="hpre">Preset</label><select id="hpre">${Object.keys(PRE).map(k => opt(k, PRE[k].name, cur)).join('')}${opt('custom', 'Custom', cur)}</select><label class="mute" for="hshow">Show</label><select id="hshow">${[['active', 'Active'], ['all', 'All'], ...STAT.map(x => [x, x])].map(o => opt(o[0], o[1], hShow)).join('')}</select><label class="mute" for="hsort">Sort</label><select id="hsort">${[['rank', 'Interim rank'], ['mcap', 'Market cap'], ['liq', 'Liquidity'], ['new', 'First seen'], ['fdv', 'FDV/MC']].map(o => opt(o[0], o[1], hSort)).join('')}</select><button data-act="hexp">Export CSV</button></div>
+<details><summary>Filters (all configurable)</summary>${f('hMcMin', 'Market cap minimum (USD)')}${f('hMcMax', 'Market cap maximum (USD)')}${f('hSupMin', 'Total supply minimum')}${f('hSupMax', 'Total supply maximum')}${f('hLiqMin', 'Liquidity minimum (USD)')}${f('hFdvMax', 'Preferred FDV / market cap, at most (×; soft, lowers rank only)')}${f('hCapital', 'Hypothetical capital for scenarios (USD)')}<div class="row"><button data-act="happly">Apply filters</button></div></details>
+<p class="mute">${l.length} candidates · Solana · market data ${fetchedAt ? new Date(fetchedAt).toLocaleTimeString() : 'not loaded'}. * supply estimated as FDV ÷ price until you run the on-chain check. Discovery covers DexScreener profiles/boosts and GeckoTerminal trending/new pools, not the whole chain. The interim rank is not the Opportunity Score and never estimates the chance of a 50× move.</p>` +
+    (err ? `<p class="flag">Could not load data: ${esc(err)}.</p>` : '') + (l.length ? `<div class="grid">${l.map(hcard).join('')}</div>` : `<p class="empty">${busy ? 'Scanning…' : 'No candidates match. Loosen the filters or pick another preset.'}</p>`);
+}
+function hblock(r) {
+  const h = r.hn, p = r.p, c = cand[r.a], sp = r.sup, mc = p.marketCap ?? p.fdv, ratio = p.fdv && mc ? p.fdv / mc : null, px = +p.priceUsd, rk = risk[r.a];
+  const SL = { dp: 'DexScreener latest profiles', db: 'DexScreener latest boosts', dt: 'DexScreener top boosts', gt: 'GeckoTerminal trending pools', gn: 'GeckoTerminal new pools', wl: 'Your watchlist or candidates' };
+  const sc = px > 0 && mc > 0 ? [5, 10, 20, 50].map(n => [`${n}×`, `${fmt(mc * n)} cap · ${fmtPx(px * n)} · ${fmt(cfg.hCapital)} → ${fmt(cfg.hCapital * n)}`]) : [];
+  const mis = sp.src === 'on-chain' && sp.derived && Math.abs(sp.derived / sp.total - 1) > .1 ? `<p class="flag">Supply mismatch: DexScreener-derived ${compact(sp.derived)} vs on-chain ${compact(sp.total)}.</p>` : '';
+  const why = ['Low liquidity', 'Concentrated holders', 'Mint or freeze authority active', 'Unclear tokenomics', 'Social activity looks artificial', 'Outside my criteria'];
+  return `<h4>50x Hunter</h4><p class="chips"><span class="chip">Interim rank ${h.rank}</span><span class="chip">${h.conf} confidence</span>${h.inBand ? '' : '<span class="chip warn">outside current filters</span>'}</p>
+<label for="hstat">Candidate status</label><select id="hstat">${STAT.map(s => `<option${(c?.status || 'New') === s ? ' selected' : ''}>${s}</option>`).join('')}</select>
+<label for="hreason">Rejection reason (required for Rejected)</label><input id="hreason" list="hr" value="${esc(c?.reason || '')}"><datalist id="hr">${why.map(w => `<option value="${w}">`).join('')}</datalist>
+<div class="row"><button data-act="hstat">Save status</button></div>
+<ul class="r">${h.R.map(x => `<li><span>${esc(x.t)}</span><b>${x.pts.toFixed(1)} / ${x.max}</b></li>`).join('')}</ul>${mis}
+${lst([['Total supply', sp.total ? `${compact(sp.total)} (${sp.src === 'on-chain' ? 'on-chain, verified' : 'estimate: FDV ÷ price, unverified'})` : 'UNKNOWN'], ['Circulating (estimate)', sp.circ ? compact(sp.circ) + ' (DexScreener often sets market cap = FDV)' : 'UNKNOWN'], ['FDV / market cap', ratio ? ratio.toFixed(2) + '×' : 'UNKNOWN'], ['Price', px > 0 ? '$' + fmtPx(px) : '—']])}
+<p class="mute">Illustrative arithmetic, not a forecast. It ignores dilution, slippage, fees and exit liquidity (liquidity is ${mc && p.liquidity?.usd ? ((p.liquidity.usd / mc) * 100).toFixed(1) + '% of market cap' : 'unknown'}).</p>${lst(sc)}
+<p class="mute">First seen ${c ? new Date(c.t).toLocaleString() : '—'} · market data ${fetchedAt ? new Date(fetchedAt).toLocaleTimeString() : '—'} · on-chain ${rk ? new Date(rk.t).toLocaleTimeString() : 'not checked'}<br>Found via: ${(r.src || []).map(x => SL[x]).filter(Boolean).join(', ') || '—'}. Market data: DexScreener pairs API.</p>`;
+}
+function csvH() {
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const head = ['symbol', 'name', 'token', 'status', 'rejection_reason', 'first_seen', 'interim_rank', 'confidence', 'mcap_usd', 'fdv_usd', 'fdv_mc', 'total_supply', 'supply_source', 'liquidity_usd', 'vol_1h', 'price_usd', 'risk_flags', 'risk_unknown', 'sources', 'url', 'fetched_at'];
+  const body = hlist().map(r => { const p = r.p, c = cand[r.a], mc = p.marketCap ?? p.fdv; return [p.baseToken.symbol, p.baseToken.name, r.a, c.status, c.reason, new Date(c.t).toISOString(), r.hn.rank, r.hn.conf, mc, p.fdv, p.fdv && mc ? (p.fdv / mc).toFixed(2) : '', r.sup.total, r.sup.src, p.liquidity?.usd, p.volume?.h1, p.priceUsd, r.checks.filter(x => x.s === 'FLAG').map(x => x.n).join('; '), r.checks.filter(x => x.s === 'UNKNOWN').length, (r.src || []).join('+'), p.url, new Date(fetchedAt).toISOString()].map(q).join(','); });
+  const u = URL.createObjectURL(new Blob([[head.join(','), ...body].join('\n')], { type: 'text/csv' }));
+  Object.assign(document.createElement('a'), { href: u, download: 'hunter-candidates.csv' }).click();
+  setTimeout(() => URL.revokeObjectURL(u), 1000);
+}
 /* UI */
 const col = l => ({ INVESTIGATE: 'var(--acc)', WATCH: 'var(--ok)', IGNORE: 'var(--mute)' }[l] || 'var(--bad)');
 const cls = l => l.replace(' ', '');
@@ -219,7 +302,7 @@ function render() {
     const pv = (n, h, off) => `<li><span>${n}</span><b>${off ? 'Not configured' : !h ? 'Not used yet' : h.ok ? 'OK ' + new Date(h.t).toLocaleTimeString() : 'Failed: ' + esc(h.msg)}</b></li>`;
     app.innerHTML = `<h2>Filters</h2>${f('minLiq', 'Minimum liquidity (USD)')}${f('minAgeMin', 'Minimum pair age (minutes)')}${f('maxAgeH', 'Maximum pair age (hours)')}${f('minMcap', 'Minimum market cap / FDV (USD)')}${f('maxMcap', 'Maximum market cap / FDV (USD)')}
 <h2>Providers</h2>${f('rpc', 'Solana RPC URL', 'url')}${f('social', 'X proxy (Worker) URL', 'url')}${f('socialKey', 'X proxy access key (stored only in this browser)', 'password')}${f('scanTop', 'Tokens per X scan')}
-<h4>Provider status</h4><ul class="r">${pv('DexScreener', health.dex)}${pv('Solana RPC', health.rpc)}${pv('X proxy', health.x, !cfg.social)}</ul>
+<h4>Provider status</h4><ul class="r">${pv('DexScreener', health.dex)}${pv('GeckoTerminal', health.gt)}${pv('Solana RPC', health.rpc)}${pv('X proxy', health.x, !cfg.social)}</ul>
 <h2>Alert rules</h2>${f('alertAccel', 'Mentions vs baseline, at least (×)')}${f('alertGrowth', 'Unique authors vs baseline, at least (×)')}${f('alertMinAuthors', 'Minimum unique authors in 1h')}${f('alertCooldown', 'Cooldown per token (minutes)')}
 <p class="mute">Alerts fire while the app is open. Telegram and email need a scheduled server job and are not included.</p>
 <div class="row"><button data-act="save">Save settings</button><button data-act="reset">Reset to defaults</button></div>
@@ -227,6 +310,7 @@ function render() {
 <h4>Release notes</h4><p class="mute" style="white-space:pre-wrap">${esc(String(BI.notes).replace(/`/g, ''))}</p>`;
     return;
   }
+  if (tab === 'hunt') { app.innerHTML = hview(); return; }
   if (tab === 'attn') {
     const l = list(), as = alerts.slice(0, 10);
     app.innerHTML = `<div class="bar"><button data-act="scan"${cfg.social && !scanning ? '' : ' disabled'}>Scan X for top ${cfg.scanTop}</button><span>${esc(scanMsg) || l.length + ' tokens with X data'}</span></div>` +
@@ -263,7 +347,7 @@ ${spark(hist[a])}<p>${(s.links || []).filter(u => /^https:\/\/x\.com\/i\/status\
   $('#dlg').innerHTML = `<h2>${esc(b.symbol)} <small class="mute">${esc(b.name)}</small></h2>
 <p class="chips"><span class="chip ${cls(r.label)}">${r.label}</span><span class="chip">Overall ${r.total}</span><span class="chip">${r.conf} confidence</span>${r.boosted ? '<span class="chip warn">boosted</span>' : ''}</p>
 ${r.flags.map(f => `<p class="flag">⚠ ${esc(f)}</p>`).join('')}
-<h4>X attention</h4>${xs}${cfg.social ? '<div class="row"><button data-act="social">Check X attention</button></div>' : ''}
+${hblock(r)}<h4>X attention</h4>${xs}${cfg.social ? '<div class="row"><button data-act="social">Check X attention</button></div>' : ''}
 <label for="alias">Verified aliases (comma-separated; searched together with the contract)</label><input id="alias" value="${esc((alias[a] || []).join(', '))}"><div class="row"><button data-act="alias">Save aliases</button></div>
 <h4>Risk checks</h4><ul class="r">${r.checks.map(c => `<li><span>${esc(c.n)} <small class="mute">${esc(c.note)}</small></span><b class="${c.s === 'FLAG' ? 'flag' : ''}">${c.s}</b></li>`).join('')}</ul><div class="row"><button data-act="risk">${risk[a] ? 'Re-run' : 'Run'} on-chain check</button></div>
 <h4>Market</h4>${li([['Pair age', ago(ageMin(p.pairCreatedAt))], ['Liquidity / FDV', `${fmt(p.liquidity?.usd)} / ${fmt(p.fdv)}`], ['Volume 1h / 6h / 24h', `${fmt(p.volume?.h1)} / ${fmt(p.volume?.h6)} / ${fmt(p.volume?.h24)}`], ['1h buys / sells', t.h1 ? t.h1.buys + ' / ' + t.h1.sells : '—'], ['DEX', esc(p.dexId)]])}
@@ -289,7 +373,7 @@ function csv() {
 }
 async function load() {
   if (busy) return; busy = true; render();
-  try { rows = await discover(); fetchedAt = Date.now(); err = ''; health.dex = { ok: true, t: fetchedAt }; } catch (x) { err = String(x.message || x); health.dex = { ok: false, t: Date.now(), msg: err }; }
+  try { rows = await discover(); syncCand(); fetchedAt = Date.now(); err = ''; health.dex = { ok: true, t: fetchedAt }; } catch (x) { err = String(x.message || x); health.dex = { ok: false, t: Date.now(), msg: err }; }
   busy = false; render();
 }
 async function task(fn, a, sym) {
@@ -305,6 +389,15 @@ document.addEventListener('click', e => {
   if (act === 'refresh') return load();
   if (act === 'csv') return csv();
   if (act === 'scan') return scan();
+  if (act === 'hexp') return csvH();
+  if (act === 'happly') { for (const k of ['hMcMin', 'hMcMax', 'hSupMin', 'hSupMax', 'hLiqMin', 'hFdvMax', 'hCapital']) cfg[k] = +$('#' + k).value || DEF[k]; LS.set('cfg', cfg); rescore(); syncCand(); return render(); }
+  if (act === 'hstat') {
+    const st = $('#hstat').value, rs = $('#hreason').value.trim();
+    if (st === 'Rejected' && !rs) { $('#derr').textContent = 'Add a rejection reason first.'; return; }
+    cand[openAddr] = { ...(cand[openAddr] || { t: Date.now() }), status: st, reason: st === 'Rejected' ? rs : '', u: Date.now() }; LS.set('cand', cand);
+    if ((st === 'Watch' || st === 'High Priority') && !watch[openAddr]) { watch[openAddr] = { t: Date.now(), note: '', status: 'Researching' }; LS.set('watch', watch); }
+    detail(openAddr); return render();
+  }
   if (act === 'notify') return window.Notification ? Notification.requestPermission().then(render) : undefined;
   if (act === 'alias') { alias[openAddr] = $('#alias').value.split(',').map(v => v.trim()).filter(Boolean).slice(0, 3); LS.set('alias', alias); $('#derr').textContent = 'Aliases saved. Re-run the X check to apply them.'; return; }
   if (act === 'rv') { if (T.dataset.v) review[openAddr] = T.dataset.v; else delete review[openAddr]; LS.set('review', review); rescore(); detail(openAddr); return render(); }
@@ -312,11 +405,17 @@ document.addEventListener('click', e => {
   if (act === 'risk') return task(runRisk, openAddr);
   if (act === 'social') return task(runSocial, openAddr, rows.find(r => r.a === openAddr)?.p.baseToken.symbol);
   if (act === 'note') { const n = $('#note').value; watch[openAddr] = { t: watch[openAddr]?.t || Date.now(), note: n, status: $('#wstat').value }; LS.set('watch', watch); $('#dlg').close(); return render(); }
-  if (act === 'save') { for (const k of Object.keys(DEF)) { const el = $('#' + k); cfg[k] = typeof DEF[k] === 'number' ? (+el.value || DEF[k]) : el.value.trim() || (k === 'rpc' ? DEF.rpc : ''); } LS.set('cfg', cfg); rescore(); tab = 'radar'; return render(); }
+  if (act === 'save') { for (const k of Object.keys(DEF)) { const el = $('#' + k); if (!el) continue; cfg[k] = typeof DEF[k] === 'number' ? (+el.value || DEF[k]) : el.value.trim() || (k === 'rpc' ? DEF.rpc : ''); } LS.set('cfg', cfg); rescore(); tab = 'radar'; return render(); }
   if (act === 'reset') { cfg = { ...DEF }; LS.set('cfg', cfg); return render(); }
   const c = T.closest('.card'); if (c) open(c.dataset.a);
 });
-document.addEventListener('change', e => { if (e.target.id === 'sort') { sortBy = e.target.value; LS.set('sort', sortBy); render(); } });
+document.addEventListener('change', e => {
+  const id = e.target.id, v = e.target.value;
+  if (id === 'sort') { sortBy = v; LS.set('sort', v); render(); }
+  if (id === 'hshow') { hShow = v; LS.set('hshow', v); render(); }
+  if (id === 'hsort') { hSort = v; LS.set('hsort', v); render(); }
+  if (id === 'hpre' && PRE[v]) { for (const k of Object.keys(PRE[v])) if (k !== 'name') cfg[k] = PRE[v][k]; LS.set('cfg', cfg); rescore(); syncCand(); render(); }
+});
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList?.contains('card')) open(e.target.dataset.a); });
 setInterval(() => { if (!document.hidden && tab !== 'settings' && !$('#dlg').open) load(); else status(); }, 60000);
 $('#ver').textContent = 'v' + BI.version + (BI.version === 'unbuilt' ? ' (dev)' : '');

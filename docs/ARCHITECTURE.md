@@ -1,0 +1,30 @@
+# Architecture (as of v0.3.0)
+
+Static, client-only PWA (no framework, no database). Hosted on Vercel or GitHub Pages from `dist/`, produced by `node scripts/build.js`.
+
+| File | Role |
+|---|---|
+| `index.html` | Shell, styles, nav (Radar, Early Attention, 50x Hunter, Watchlist, Settings) |
+| `app.js` | All logic: discovery, scoring, risk checks, attention, hunter, alerts, UI |
+| `sw.js` | Service worker (network-first, same-origin only; provider calls are never cached) |
+| `scripts/build.js` | Injects `build-info.js` (version from `package.json`, git ID, time, release notes) and copies to `dist/` |
+| `worker/x-proxy.js` | Cloudflare Worker: X API recent-search adapter. The X token lives only there |
+
+## Data sources
+- **DexScreener** (public, no key): latest profiles, latest boosts, top boosts, pair metrics (`/tokens/v1/solana/...`). Source of all market numbers.
+- **GeckoTerminal** (public): trending and new Solana pools, used only to find extra token addresses. CORS behaviour not verified from a browser; failure degrades to DexScreener-only discovery.
+- **Solana RPC** (default public endpoint, configurable): `getAccountInfo`, `getTokenSupply`, `getTokenLargestAccounts` on demand.
+- **X** via your Worker (optional). Not verified against live data.
+
+## Storage (browser localStorage only)
+`cfg`, `watch`, `risk`, `soc`, `hist`, `alerts`, `alias`, `review`, `cand` (hunter candidates), `sort`, `hshow`, `hsort`.
+
+## Secrets
+No provider secret is in client code. The X token is a Worker secret; the optional proxy key is typed by the user and stays in their browser.
+
+## Known limitations
+- Discovery covers DexScreener and GeckoTerminal feeds, not the whole chain.
+- Supply is an estimate (FDV ÷ price) until the on-chain check runs; circulating supply is not verified.
+- Holder concentration includes pool vaults. Lock/burn, creator holdings and sell simulation are UNKNOWN.
+- Alerts fire only while the app is open. No server-side history; data lives in one browser.
+- Not built yet: M2 tokenomics, M3 advanced on-chain, M4 smart money, M6 narratives, M7 AI analyst, M8 unified score, M9 catalysts, M10 server monitoring, M11 backtesting, M12 portfolio, M13 optimization.

@@ -16,7 +16,7 @@ header,main,footer{max-width:1080px;margin:0 auto;padding:12px 16px}
 header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;justify-content:space-between}
 h1{font:600 26px Georgia,serif;margin:0}
 #status{color:var(--mute);font-size:13px;flex-basis:100%}
-nav{display:flex;gap:4px}
+nav{display:flex;flex-wrap:wrap;gap:4px}
 button,input,textarea{font:inherit;color:inherit}
 button{background:none;border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer}
 button:focus-visible,.card:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
@@ -50,6 +50,7 @@ a{color:var(--acc)}
 footer{color:var(--mute);font-size:12px}
 #ver{font:13px system-ui,sans-serif;color:var(--mute)}li[data-al]{cursor:pointer}select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
 @media(max-width:420px){dl{grid-template-columns:repeat(2,auto)}h1{font-size:22px}}
+details{margin:8px 0 12px}summary{cursor:pointer;color:var(--mute)}
 .empty{padding:32px 0;color:var(--mute)}
 </style>
 </head>
@@ -57,7 +58,7 @@ footer{color:var(--mute);font-size:12px}
 <header>
   <h1>Early Viral Coin Radar <span id="ver"></span></h1>
   <nav aria-label="Views">
-    <button data-tab="radar">Radar</button><button data-tab="attn">Early Attention</button><button data-tab="watch">Watchlist</button><button data-tab="settings">Settings</button>
+    <button data-tab="radar">Radar</button><button data-tab="attn">Early Attention</button><button data-tab="hunt">50x Hunter</button><button data-tab="watch">Watchlist</button><button data-tab="settings">Settings</button>
   </nav>
   <div id="status" role="status"></div>
 </header>
