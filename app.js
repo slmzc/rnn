@@ -68,12 +68,13 @@ function score(p, boosted, rk) {
   const pq = (web ? 3 : 0) + (has('twitter') ? 3 : 0) + (has('telegram') ? 2 : 0) + (so.length + web >= 3 ? 2 : 0);
   add(pq ? 'Project links published (website, X, Telegram)' : 'No project links on DexScreener', pq, 10);
   if (rk) {
-    av += 20;
-    add('On-chain: authorities and top-10 holders', (rk.mint ? 0 : 6) + (rk.freeze ? 0 : 4) + (rk.top10 == null ? 0 : rk.top10 <= .3 ? 10 : rk.top10 <= .5 ? 6 : rk.top10 <= .7 ? 3 : 0), 20);
+    av += 20; const cc = rk.adj10 ?? rk.top10;
+    add('On-chain: authorities and top-10 holders', (rk.mint ? 0 : 6) + (rk.freeze ? 0 : 4) + (cc == null ? 0 : cc <= .3 ? 10 : cc <= .5 ? 6 : cc <= .7 ? 3 : 0), 20);
     if (rk.mint) flags.push('Mint authority is active: supply can be inflated');
     if (rk.freeze) flags.push('Freeze authority is active: wallets can be frozen');
-    if (rk.top10 > .8) P('Top 10 holders own over 80% (may include pool vaults)', 10);
-    else if (rk.top10 > .6) P('Top 10 holders own over 60% (may include pool vaults)', 5);
+    if (cc > .8) P('Top 10 holders (excluding identified pools and burns) own over 80%', 10);
+    else if (cc > .6) P('Top 10 holders (excluding identified pools and burns) own over 60%', 5);
+    for (const x of extRisks(rk.ext)) if (x.s === 'FAIL') flags.push(x.t);
   }
   if (h24 && h24.sells === 0 && h24.buys >= 20) flags.push(`No sells in 24h across ${h24.buys} buys: possible sell restriction`);
   if (liq && mc && liq / mc < .02) P('Liquidity is under 2% of market cap', 5);
@@ -95,13 +96,41 @@ async function rpc(method, params) {
   if (r.error) throw new Error(r.error.message);
   return r.result;
 }
+const BURN = new Set(['1nc1nerator11111111111111111111111111111111', '11111111111111111111111111111111']);
+const POOLAUTH = new Set(['5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1', 'GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL']);   // Raydium authorities; most other pools own their vaults via the pair address
+const KEEP = ['transferFeeConfig', 'permanentDelegate', 'transferHook', 'defaultAccountState', 'pausableConfig'];
 async function runRisk(a) {
   const [acc, sup, big] = await Promise.all([rpc('getAccountInfo', [a, { encoding: 'jsonParsed' }]), rpc('getTokenSupply', [a]), rpc('getTokenLargestAccounts', [a])]);
   const i = acc?.value?.data?.parsed?.info;
   if (!i) throw new Error('Not a readable SPL token mint');
-  const total = Number(sup.value.amount), top = big.value.slice(0, 10).reduce((s, x) => s + Number(x.amount), 0);
-  risk[a] = { t: Date.now(), mint: i.mintAuthority || null, freeze: i.freezeAuthority || null, top10: total ? top / total : null, top1: total ? Number(big.value[0]?.amount || 0) / total : null, supply: Number(sup.value.uiAmountString) || total / 10 ** (sup.value.decimals || 0) };
+  const total = Number(sup.value.amount), top = big.value.slice(0, 10).reduce((s, x) => s + Number(x.amount), 0), pair = rows.find(x => x.a === a)?.p.pairAddress;
+  let hold = { adj10: null, pool: null, burn: null };
+  try {   // who owns the 20 largest token accounts; pools and burns are separated, everything else stays "unidentified" (never assumed safe)
+    const m = await rpc('getMultipleAccounts', [big.value.map(x => x.address), { encoding: 'jsonParsed' }]), by = {};
+    big.value.forEach((x, k) => { const o = m?.value?.[k]?.data?.parsed?.info?.owner || x.address; by[o] = (by[o] || 0) + Number(x.amount) / total; });
+    let pool = 0, burn = 0; const un = [];
+    for (const [o, sh] of Object.entries(by)) { if (BURN.has(o)) burn += sh; else if (o === pair || POOLAUTH.has(o)) pool += sh; else un.push({ o, s: sh }); }
+    un.sort((x, y) => y.s - x.s);
+    hold = { adj10: un.slice(0, 10).reduce((s, x) => s + x.s, 0), pool, burn, unid: un.slice(0, 5) };
+  } catch {}
+  risk[a] = { t: Date.now(), mint: i.mintAuthority || null, freeze: i.freezeAuthority || null, top10: total ? top / total : null, top1: total ? Number(big.value[0]?.amount || 0) / total : null, supply: Number(sup.value.uiAmountString) || total / 10 ** (sup.value.decimals || 0), prog: acc.value.owner, ext: (i.extensions || []).map(x => ({ n: x.extension, s: KEEP.includes(x.extension) ? x.state : null })), ...hold };
   LS.set('risk', risk); health.rpc = { ok: true, t: Date.now() };
+}
+function extRisks(ext) {   // Token-2022 extensions that can change what a holder is able to do
+  const o = [];
+  for (const x of ext || []) {
+    const t = x.s || {};
+    if (x.n === 'permanentDelegate' && t.delegate) o.push({ n: 'Permanent delegate', s: 'FAIL', t: "Permanent delegate can move or burn any holder's tokens" });
+    else if (x.n === 'nonTransferable') o.push({ n: 'Non-transferable', s: 'FAIL', t: 'Token is non-transferable' });
+    else if (x.n === 'defaultAccountState' && t.accountState === 'frozen') o.push({ n: 'Default account state', s: 'FAIL', t: 'New holder accounts start frozen' });
+    else if (x.n === 'transferFeeConfig') {
+      const bps = Math.max(+t.newerTransferFee?.transferFeeBasisPoints || 0, +t.olderTransferFee?.transferFeeBasisPoints || 0);
+      if (bps >= 1000) o.push({ n: 'Transfer fee', s: 'FAIL', t: `Transfer fee of ${bps / 100}% on every transfer` });
+      else if (bps > 0) o.push({ n: 'Transfer fee', s: 'WARNING', t: `Transfer fee of ${bps / 100}% on every transfer` });
+    } else if (x.n === 'transferHook' && t.programId) o.push({ n: 'Transfer hook', s: 'WARNING', t: 'A custom program runs on every transfer; sell behaviour cannot be verified here' });
+    else if (x.n === 'pausableConfig') o.push({ n: 'Pausable', s: 'WARNING', t: 'Transfers can be paused by an authority' });
+  }
+  return o;
 }
 /* M3 stub: optional proxy you host (e.g. a Cloudflare Worker holding the X API key). */
 async function runSocial(a) {
@@ -139,18 +168,26 @@ function attention(r) {
 }
 /* U5: PASS / FLAG / UNKNOWN. A check that was not run is UNKNOWN, never PASS. */
 function checks(p, rk) {
-  const C = [], h24 = p.txns?.h24, liq = p.liquidity?.usd, mc = p.marketCap ?? p.fdv, c = (n, st, note) => C.push({ n, s: st, note });
-  c('Mint authority', rk ? (rk.mint ? 'FLAG' : 'PASS') : 'UNKNOWN', rk ? (rk.mint ? 'Active' : 'Revoked') : 'On-chain check not run');
-  c('Freeze authority', rk ? (rk.freeze ? 'FLAG' : 'PASS') : 'UNKNOWN', rk ? (rk.freeze ? 'Active' : 'None') : 'On-chain check not run');
-  c('Holder concentration', rk && rk.top10 != null ? (rk.top10 > .6 ? 'FLAG' : 'PASS') : 'UNKNOWN', rk && rk.top10 != null ? `Top 10 hold ${(rk.top10 * 100).toFixed(0)}% (includes pool vaults)` : 'On-chain check not run');
-  c('Sell restriction', h24 && h24.sells === 0 && h24.buys >= 20 ? 'FLAG' : 'UNKNOWN', 'Trade-count heuristic only; no sell simulation run');
-  c('Liquidity depth', liq == null ? 'UNKNOWN' : liq >= cfg.minLiq ? 'PASS' : 'FLAG', fmt(liq));
-  c('Liquidity vs market cap', liq && mc ? (liq / mc < .02 ? 'FLAG' : 'PASS') : 'UNKNOWN', liq && mc ? ((liq / mc) * 100).toFixed(1) + '%' : 'Missing data');
-  c('Liquidity lock / burn', 'UNKNOWN', 'Not implemented yet');
-  c('Creator / deployer holdings', 'UNKNOWN', 'Not implemented yet');
+  const C = [], h24 = p.txns?.h24, liq = p.liquidity?.usd, mc = p.marketCap ?? p.fdv, c = (n, st, note) => C.push({ n, s: st, note }), nr = 'On-chain check not run', sh = x => x ? x.slice(0, 4) + '…' + x.slice(-4) : '';
+  c('Mint authority', rk ? (rk.mint ? 'FAIL' : 'PASS') : 'UNKNOWN', rk ? (rk.mint ? 'Active: ' + sh(rk.mint) : 'Revoked') : nr);
+  c('Freeze authority', rk ? (rk.freeze ? 'FAIL' : 'PASS') : 'UNKNOWN', rk ? (rk.freeze ? 'Active: ' + sh(rk.freeze) : 'None') : nr);
+  if (rk && rk.ext) {
+    const x = extRisks(rk.ext);
+    if (x.length) x.forEach(e => c(e.n, e.s, e.t)); else c('Token program and extensions', 'PASS', rk.ext.length ? 'Token-2022, no known risky extension (' + rk.ext.map(e => e.n).join(', ') + ')' : 'Standard SPL token, no extensions');
+  } else c('Token program and extensions', 'UNKNOWN', rk ? 'Re-run the on-chain check (added in v0.5.0)' : nr);
+  const cc = rk && (rk.adj10 ?? rk.top10);
+  c('Holder concentration', cc == null ? 'UNKNOWN' : cc > .6 ? 'FAIL' : cc > .4 ? 'WARNING' : 'PASS', cc == null ? nr : rk.adj10 != null ? `Top-10 unidentified owners hold ${pct(cc)}; identified pools ${pct(rk.pool)}, burns ${pct(rk.burn)}. Unidentified is not the same as safe` : `Top 10 token accounts hold ${pct(cc)} (pools not separated; re-run for the detailed analysis)`);
+  c('Sell restriction (heuristic)', h24 && h24.sells === 0 && h24.buys >= 20 ? 'FAIL' : 'UNKNOWN', 'Trade-count heuristic only');
+  c('Sell simulation', 'UNKNOWN', 'Not run: needs a swap-simulation provider (not integrated)');
+  c('Liquidity depth', liq == null ? 'UNKNOWN' : liq >= cfg.minLiq ? 'PASS' : 'FAIL', fmt(liq));
+  c('Liquidity vs market cap', liq && mc ? (liq / mc < .02 ? 'FAIL' : liq / mc < .05 ? 'WARNING' : 'PASS') : 'UNKNOWN', liq && mc ? ((liq / mc) * 100).toFixed(1) + '%' : 'Missing data');
+  c('Liquidity lock / LP burn', 'UNKNOWN', 'Needs an LP-lock data provider (not integrated)');
+  c('Deployer / creator wallet and holdings', 'UNKNOWN', 'Needs a transaction indexer (not integrated)');
+  c('Wallet clusters / insider links', 'UNKNOWN', 'Not implemented');
   return C;
 }
-const riskChip = r => { const f = r.checks.filter(c => c.s === 'FLAG').length, u = r.checks.filter(c => c.s === 'UNKNOWN').length; return `<span class="chip ${f ? 'bad' : ''}">${f ? f + ' flag' + (f > 1 ? 's' : '') + ' · ' : ''}${u} unknown</span>`; };
+const holders = rk => rk?.unid?.length ? `<p class="mute">Largest unidentified owners (not assumed safe): ${rk.unid.map(u => `<a href="https://solscan.io/account/${encodeURIComponent(u.o)}" target="_blank" rel="noopener noreferrer">${esc(u.o.slice(0, 4))}…${esc(u.o.slice(-4))}</a> ${pct(u.s)}`).join(' · ')}</p>` : '';
+const riskChip = r => { const n = k => r.checks.filter(c => c.s === k).length, f = n('FAIL'), w = n('WARNING'), u = n('UNKNOWN'); return `<span class="chip ${f ? 'bad' : w ? 'warn' : ''}">${f ? f + ' fail · ' : ''}${w ? w + ' warn · ' : ''}${u} unknown</span>`; };
 /* U6: alerts evaluated when a scan lands. In-app only: they fire while the app is open. */
 function afterSocial(a) {
   const r = rows.find(x => x.a === a), s = soc[a]; if (!r?.att) return;
@@ -158,7 +195,7 @@ function afterSocial(a) {
   hist[a] = h.slice(-30); LS.set('hist', hist);
   const acc = (s.m1h + 1) / (s.baseMentionsHr + 1), gr = (s.authors1h + 1) / (s.baseAuthorsHr + 1), last = alerts.find(x => x.a === a);
   if (acc >= cfg.alertAccel && gr >= cfg.alertGrowth && s.authors1h >= cfg.alertMinAuthors && !r.att.uncertain && (!last || s.t - last.t > cfg.alertCooldown * 6e4)) {
-    const f = r.checks.filter(c => c.s === 'FLAG').length, u = r.checks.filter(c => c.s === 'UNKNOWN').length;
+    const f = r.checks.filter(c => c.s === 'FAIL').length, u = r.checks.filter(c => c.s === 'UNKNOWN').length;
     const text = `${s.m1h} mentions/1h (${acc.toFixed(1)}× baseline), ${s.authors1h} authors (${gr.toFixed(1)}×). ${r.att.label}. Risk: ${f} flag(s), ${u} unknown. X data from ${new Date(s.t).toLocaleTimeString()}.`;
     alerts = [{ t: s.t, a, sym: r.p.baseToken.symbol, text }, ...alerts].slice(0, 100); LS.set('alerts', alerts);
     if (window.Notification?.permission === 'granted') try { new Notification('Coin Radar: ' + r.p.baseToken.symbol, { body: text }); } catch {}
@@ -259,9 +296,10 @@ function tokenomics(r) {
   const na = (t, max) => R.push({ t, pts: 0, max, na: true });
   const ok = m && /^https:\/\//.test(m.src || '');
   if (rk && r.sup.src === 'on-chain') {
-    add(`Verified supply ${compact(r.sup.total)}; mint ${rk.mint ? 'ACTIVE' : 'revoked'}; top-10 hold ${rk.top10 == null ? '?' : pct(rk.top10)}${rk.top1 != null ? ', top-1 ' + pct(rk.top1) : ''}`, (rk.mint ? .25 : 1) * (rk.top10 == null ? .5 : rk.top10 <= .5 ? 1 : rk.top10 <= .7 ? .6 : .2), cfg.tkSup);
+    const cc = rk.adj10 ?? rk.top10;
+    add(`Verified supply ${compact(r.sup.total)}; mint ${rk.mint ? 'ACTIVE' : 'revoked'}; top-10 ${rk.adj10 != null ? 'unidentified ' : ''}hold ${cc == null ? '?' : pct(cc)}${rk.top1 != null ? ', top-1 ' + pct(rk.top1) : ''}`, (rk.mint ? .25 : 1) * (cc == null ? .5 : cc <= .5 ? 1 : cc <= .7 ? .6 : .2), cfg.tkSup);
     if (rk.mint) F.push('Mint authority active: supply is not fixed');
-    if (rk.top10 > .6) F.push(`Top-10 wallets hold ${pct(rk.top10)} (may include pool vaults)`);
+    if (cc > .6) F.push(`Top-10 wallets hold ${pct(cc)}${rk.adj10 != null ? ' (unidentified owners)' : ' (may include pool vaults)'}`);
     if (r.sup.derived && Math.abs(r.sup.derived / r.sup.total - 1) > .1) F.push('DexScreener-implied supply differs from on-chain by over 10%');
   } else { na('Supply structure: run the on-chain check', cfg.tkSup); F.push('Total supply is an unverified estimate'); }
   if (fm.known) add(`FDV / market cap ${fm.ratio.toFixed(2)}×`, cl(cfg.hFdvMax / fm.ratio), cfg.tkFdv); else na('FDV / market cap unverified', cfg.tkFdv);
@@ -295,7 +333,7 @@ ${t.F.map(f => `<p class="flag">⚠ ${esc(f)}</p>`).join('')}
 function csvH() {
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const head = ['symbol', 'name', 'token', 'status', 'rejection_reason', 'first_seen', 'interim_rank', 'confidence', 'mcap_usd', 'fdv_usd', 'fdv_mc', 'total_supply', 'supply_source', 'liquidity_usd', 'vol_1h', 'price_usd', 'risk_flags', 'risk_unknown', 'tokenomics_score', 'tokenomics_confidence', 'tokenomics_coverage', 'sources', 'url', 'fetched_at'];
-  const body = hlist().map(r => { const p = r.p, c = cand[r.a], mc = p.marketCap ?? p.fdv; return [p.baseToken.symbol, p.baseToken.name, r.a, c.status, c.reason, new Date(c.t).toISOString(), r.hn.rank, r.hn.conf, mc, p.fdv, fdvMc(p).known ? fdvMc(p).ratio.toFixed(2) : 'unverified', r.sup.total, r.sup.src, p.liquidity?.usd, p.volume?.h1, p.priceUsd, r.checks.filter(x => x.s === 'FLAG').map(x => x.n).join('; '), r.checks.filter(x => x.s === 'UNKNOWN').length, r.tk.score, r.tk.conf, Math.round(r.tk.coverage * 100) + '%', (r.src || []).join('+'), p.url, new Date(fetchedAt).toISOString()].map(q).join(','); });
+  const body = hlist().map(r => { const p = r.p, c = cand[r.a], mc = p.marketCap ?? p.fdv; return [p.baseToken.symbol, p.baseToken.name, r.a, c.status, c.reason, new Date(c.t).toISOString(), r.hn.rank, r.hn.conf, mc, p.fdv, fdvMc(p).known ? fdvMc(p).ratio.toFixed(2) : 'unverified', r.sup.total, r.sup.src, p.liquidity?.usd, p.volume?.h1, p.priceUsd, r.checks.filter(x => x.s === 'FAIL').map(x => x.n).join('; '), r.checks.filter(x => x.s === 'UNKNOWN').length, r.tk.score, r.tk.conf, Math.round(r.tk.coverage * 100) + '%', (r.src || []).join('+'), p.url, new Date(fetchedAt).toISOString()].map(q).join(','); });
   const u = URL.createObjectURL(new Blob([[head.join(','), ...body].join('\n')], { type: 'text/csv' }));
   Object.assign(document.createElement('a'), { href: u, download: 'hunter-candidates.csv' }).click();
   setTimeout(() => URL.revokeObjectURL(u), 1000);
@@ -394,7 +432,7 @@ ${spark(hist[a])}<p>${(s.links || []).filter(u => /^https:\/\/x\.com\/i\/status\
 ${r.flags.map(f => `<p class="flag">⚠ ${esc(f)}</p>`).join('')}
 ${hblock(r)}${tkblock(r)}<h4>X attention</h4>${xs}${cfg.social ? '<div class="row"><button data-act="social">Check X attention</button></div>' : ''}
 <label for="alias">Verified aliases (comma-separated; searched together with the contract)</label><input id="alias" value="${esc((alias[a] || []).join(', '))}"><div class="row"><button data-act="alias">Save aliases</button></div>
-<h4>Risk checks</h4><ul class="r">${r.checks.map(c => `<li><span>${esc(c.n)} <small class="mute">${esc(c.note)}</small></span><b class="${c.s === 'FLAG' ? 'flag' : ''}">${c.s}</b></li>`).join('')}</ul><div class="row"><button data-act="risk">${risk[a] ? 'Re-run' : 'Run'} on-chain check</button></div>
+<h4>Risk checks</h4><ul class="r">${r.checks.map(c => `<li><span>${esc(c.n)} <small class="mute">${esc(c.note)}</small></span><b class="${c.s === 'FAIL' ? 'flag' : c.s === 'WARNING' ? 'warnc' : ''}">${c.s}</b></li>`).join('')}</ul>${holders(risk[a])}<div class="row"><button data-act="risk">${risk[a] ? 'Re-run' : 'Run'} on-chain check</button></div>
 <h4>Market</h4>${li([['Pair age', ago(ageMin(p.pairCreatedAt))], ['Liquidity / FDV', `${fmt(p.liquidity?.usd)} / ${fmt(p.fdv)}`], ['Volume 1h / 6h / 24h', `${fmt(p.volume?.h1)} / ${fmt(p.volume?.h6)} / ${fmt(p.volume?.h24)}`], ['1h buys / sells', t.h1 ? t.h1.buys + ' / ' + t.h1.sells : '—'], ['DEX', esc(p.dexId)]])}
 <h4>Overall score breakdown</h4><ul class="r">${r.R.map(x => `<li><span>${esc(x.t)}</span><b>${x.pts >= 0 ? '+' : ''}${x.pts.toFixed(1)}${x.max ? ' / ' + x.max : ''}</b></li>`).join('')}</ul>
 <p class="mute">Points earned over points available (${r.avail} of 50), minus penalties. Components without data are left out, not counted as zero. X attention is scored separately.</p>
@@ -411,7 +449,7 @@ function toggle(a) { if (watch[a]) delete watch[a]; else watch[a] = { t: Date.no
 function csv() {
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const head = ['symbol', 'name', 'token', 'pair', 'dex', 'age_min', 'liquidity_usd', 'mcap_usd', 'vol_1h', 'overall_score', 'confidence', 'label', 'risk_flags', 'risk_unknown', 'attention_score', 'attention_label', 'attention_confidence', 'mentions_15m', 'mentions_1h', 'mentions_6h', 'unique_authors_1h', 'new_author_ratio', 'dup_ratio', 'top_author_share', 'x_sample', 'x_collected_at', 'url', 'fetched_at'];
-  const body = list().map(r => { const x = soc[r.a], t = r.att; return [r.p.baseToken.symbol, r.p.baseToken.name, r.a, r.p.pairAddress, r.p.dexId, Math.round(ageMin(r.p.pairCreatedAt) ?? ''), r.p.liquidity?.usd, r.p.marketCap ?? r.p.fdv, r.p.volume?.h1, r.total, r.conf, r.label, r.checks.filter(c => c.s === 'FLAG').map(c => c.n).join('; '), r.checks.filter(c => c.s === 'UNKNOWN').length, t?.total, t?.label, t?.conf, x?.m15, x?.m1h, x?.m6h, x?.authors1h, x?.newAuthorRatio?.toFixed(2), x?.dupRatio?.toFixed(2), x?.topAuthorShare?.toFixed(2), x?.sample, x?.collectedAt, r.p.url, new Date(fetchedAt).toISOString()].map(q).join(','); });
+  const body = list().map(r => { const x = soc[r.a], t = r.att; return [r.p.baseToken.symbol, r.p.baseToken.name, r.a, r.p.pairAddress, r.p.dexId, Math.round(ageMin(r.p.pairCreatedAt) ?? ''), r.p.liquidity?.usd, r.p.marketCap ?? r.p.fdv, r.p.volume?.h1, r.total, r.conf, r.label, r.checks.filter(c => c.s === 'FAIL').map(c => c.n).join('; '), r.checks.filter(c => c.s === 'UNKNOWN').length, t?.total, t?.label, t?.conf, x?.m15, x?.m1h, x?.m6h, x?.authors1h, x?.newAuthorRatio?.toFixed(2), x?.dupRatio?.toFixed(2), x?.topAuthorShare?.toFixed(2), x?.sample, x?.collectedAt, r.p.url, new Date(fetchedAt).toISOString()].map(q).join(','); });
   const u = URL.createObjectURL(new Blob([[head.join(','), ...body].join('\n')], { type: 'text/csv' }));
   Object.assign(document.createElement('a'), { href: u, download: 'coin-radar.csv' }).click();
   setTimeout(() => URL.revokeObjectURL(u), 1000);

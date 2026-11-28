@@ -1,4 +1,4 @@
-# Architecture (as of v0.4.0)
+# Architecture (as of v0.5.0)
 
 Static, client-only PWA (no framework, no database). Hosted on Vercel or GitHub Pages from `dist/`, produced by `node scripts/build.js`.
 
@@ -13,7 +13,7 @@ Static, client-only PWA (no framework, no database). Hosted on Vercel or GitHub 
 ## Data sources
 - **DexScreener** (public, no key): latest profiles, latest boosts, top boosts, pair metrics (`/tokens/v1/solana/...`). Source of all market numbers.
 - **GeckoTerminal** (public): trending and new Solana pools, used only to find extra token addresses. CORS behaviour not verified from a browser; failure degrades to DexScreener-only discovery.
-- **Solana RPC** (default public endpoint, configurable): `getAccountInfo`, `getTokenSupply`, `getTokenLargestAccounts` on demand.
+- **Solana RPC** (default public endpoint, configurable): `getAccountInfo`, `getTokenSupply`, `getTokenLargestAccounts`, `getMultipleAccounts` on demand (holder owners, Token-2022 extensions).
 - **X** via your Worker (optional). Not verified against live data.
 
 ## Storage (browser localStorage only)
@@ -25,6 +25,6 @@ No provider secret is in client code. The X token is a Worker secret; the option
 ## Known limitations
 - Discovery covers DexScreener and GeckoTerminal feeds, not the whole chain.
 - Supply is an estimate (FDV ÷ price) until the on-chain check runs; circulating supply is not verified.
-- Holder concentration includes pool vaults. Lock/burn, creator holdings and sell simulation are UNKNOWN.
+- Holder analysis only sees the 20 largest token accounts and identifies only known pool owners and burn addresses. Sell simulation, LP lock/burn, deployer history and wallet clusters are UNKNOWN (need providers).
 - Alerts fire only while the app is open. No server-side history; data lives in one browser.
 - Not built yet: M2 remaining (automatic allocation/vesting/unlock data), M3 advanced on-chain, M4 smart money, M6 narratives, M7 AI analyst, M8 unified score, M9 catalysts, M10 server monitoring, M11 backtesting, M12 portfolio, M13 optimization.

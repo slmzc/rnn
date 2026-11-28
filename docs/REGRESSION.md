@@ -4,10 +4,11 @@ Mark each item PASS / FAIL with the build ID. Existing behaviour must not regres
 
 **Shell**: header shows version; Settings → About shows version, build time, build ID, release notes; all 5 tabs open.
 **Radar**: tokens load; filters apply; sort control persists; star adds to Watchlist; card opens detail at the top.
-**Detail**: overall breakdown; risk checks show PASS/FLAG/UNKNOWN (unrun = UNKNOWN); "Run on-chain check" updates the table; note and watchlist status save.
+**Detail**: overall breakdown; risk checks show PASS/FAIL/WARNING/UNKNOWN (unrun = UNKNOWN); "Run on-chain check" updates the table; note and watchlist status save.
 **Watchlist**: starred tokens appear, notes persist after reload.
 **Early Attention**: without proxy shows "not configured" and no numbers; with proxy, numbers match the linked top posts.
 **50x Hunter**: default preset applies; presets and custom filters change results; status change persists; Rejected requires a reason; Watch/High Priority adds to Watchlist; no duplicate tokens; CSV export opens; scenarios show 5×/10×/20×/50×.
+**On-chain risk**: after "Run on-chain check" holder concentration shows identified pools/burns separately; Token-2022 extension rows appear when relevant; unidentified owners link to Solscan; failing extensions force HIGH RISK.
 **Tokenomics**: unrun on-chain shows "no data"; saving without an https source is rejected; a sourced entry changes the score; weights in Settings change it; clearing removes it.
 **Settings**: save/reset work; provider status shows OK/Failed/Not configured correctly.
 **Alerts**: rule fires once per cooldown; entry opens the right token.

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0] - 2026-11-28
+- Roadmap M3, partial: Advanced On-chain Risk using free Solana RPC only. Statuses are now PASS, FAIL, WARNING, UNKNOWN (FLAG renamed FAIL).
+- Holder analysis: owners of the 20 largest token accounts are resolved; identified liquidity pools (pair address, Raydium authorities) and burn addresses are separated; the remaining top-10 owners are "unidentified" and never treated as safe. Overall and tokenomics scores use this adjusted figure.
+- Token-2022 extension checks: permanent delegate, non-transferable, frozen-by-default accounts and transfer fee of 10% or more fail; smaller transfer fee, transfer hook and pausable warn. A FAIL here forces the HIGH RISK/REJECT label.
+- Mint and freeze authority addresses are shown; largest unidentified owners link to Solscan.
+- New explicit UNKNOWN rows: sell simulation, LP lock/burn, deployer/creator wallet and holdings, wallet clusters. These need providers that are not integrated.
+- Tokens checked before this version show "re-run the on-chain check" for the new rows.
+
 ## [0.4.0] - 2026-11-28
 - Roadmap M2, partial: Tokenomics Intelligence. Score v1.0 (supply structure 20, FDV/market cap 20, unlock risk 25, insider allocation 20, utility 15; weights configurable in Settings and the version is shown). Only verified (on-chain) or sourced (manual with https link) inputs count; components without data show "no data", earn no points (the score is out of 100 across all weights) and lower confidence; the number of assessable points is displayed.
 - Risk indicators: unverified supply, active mint authority, concentrated top-10 wallets, supply discrepancy, large unlock within 30 days, high insider allocation, unknown allocation.
