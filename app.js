@@ -12,6 +12,7 @@ const DS = 'https://api.dexscreener.com';
 let cfg = { ...DEF, ...LS.get('cfg', {}) }, watch = LS.get('watch', {}), risk = LS.get('risk', {}), soc = LS.get('soc', {});
 let rows = [], tab = 'radar', fetchedAt = 0, err = '', hidden = 0, openAddr = null, busy = false, scanning = false;
 const BI = window.BUILD_INFO || { version: 'unbuilt', time: '', id: 'local', notes: 'Run node scripts/build.js to inject version metadata.' };
+let xSel = '', xTxt = '', xMan = {}, xRes = null, xMsg = '';
 let sortBy = LS.get('sort', 'score'), cand = LS.get('cand', {}), tk = LS.get('tk', {}), hShow = LS.get('hshow', 'active'), hSort = LS.get('hsort', 'rank'), hist = LS.get('hist', {}), alerts = LS.get('alerts', []), alias = LS.get('alias', {}), review = LS.get('review', {}), health = {}, scanMsg = '';
 
 const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -338,6 +339,81 @@ function csvH() {
   Object.assign(document.createElement('a'), { href: u, download: 'hunter-candidates.csv' }).click();
   setTimeout(() => URL.revokeObjectURL(u), 1000);
 }
+/* X Assist (v0.6.0): free and manual. Opens X searches and analyzes text the user pastes; nothing is fetched from X. */
+const PROMO = /\b(\d{2,4}x|gems?|moon(ing|shot)?|lfg|aping|ape in|send it|last chance|don'?t miss|buy now|guaranteed|presale|airdrop)\b|🚀|💎/i;
+function tokInfo() {
+  const r = rows.find(x => x.a === xSel);
+  return r ? { ca: r.a, sym: r.p.baseToken.symbol, name: r.p.baseToken.name } : { ca: xMan.ca || '', sym: xMan.sym || '', name: xMan.name || '' };
+}
+function xlinks(t) {   // X's own search operators; X may change them without notice
+  const q = (x, f) => 'https://x.com/search?q=' + encodeURIComponent(x) + '&src=typed_query' + (f ? '&f=' + f : ''), now = Math.floor(Date.now() / 1000), L = [];
+  const sym = String(t.sym).replace(/[^A-Za-z0-9]/g, ''), nm = String(t.name).replace(/["\\]/g, '');
+  if (t.ca) L.push(['Contract, latest', q(t.ca, 'live')], ['Contract, top', q(t.ca, 'top')], ['Contract, last hour', q(`${t.ca} since_time:${now - 3600}`, 'live')], ['Contract, without reposts', q(`${t.ca} -filter:nativeretweets`, 'live')], ['Contract, posts with links', q(`${t.ca} filter:links`, 'live')], ['Contract, 5+ likes', q(`${t.ca} min_faves:5`, 'live')], ['Contract, replies only', q(`${t.ca} filter:replies`, 'live')]);
+  if (sym) L.push([`$${sym}, latest`, q('$' + sym, 'live')], [`$${sym}, last hour`, q(`$${sym} since_time:${now - 3600}`, 'live')]);
+  if (sym && t.ca) L.push(['Ticker and contract together', q(`$${sym} ${t.ca}`, 'live')]);
+  if (nm) L.push([`"${nm}", latest`, q(`"${nm}"`, 'live')]);
+  return L;
+}
+function parsePaste(raw, ca) {
+  const L = String(raw).replace(/\r/g, '').split('\n').map(x => x.trim()), now = Date.now();
+  const H = /^@[A-Za-z0-9_]{1,15}$/, TM = /^(\d+)\s?([smhd])$/, DT = /^([A-Z][a-z]{2}) (\d{1,2})(?:, (\d{4}))?$/;
+  const toMin = t => { let m = TM.exec(t); if (m) return +m[1] * { s: 1 / 60, m: 1, h: 60, d: 1440 }[m[2]]; m = DT.exec(t); if (!m) return null; let d = Date.parse(`${m[1]} ${m[2]}, ${m[3] || new Date().getFullYear()}`); if (d > now) d = Date.parse(`${m[1]} ${m[2]}, ${new Date().getFullYear() - 1}`); return d ? (now - d) / 6e4 : null; };
+  let posts = [], cur = null;
+  for (let i = 0; i < L.length; i++) {
+    const t = L[i];
+    if (H.test(t)) {   // a handle line starts a post when a time token follows within three lines
+      const nx = L.slice(i + 1, i + 4), tm = nx.find(x => TM.test(x) || DT.test(x));
+      if (tm) { cur = { h: t.toLowerCase(), min: toMin(tm), lines: [] }; posts.push(cur); i += nx.indexOf(tm) + 1; continue; }
+    }
+    if (cur && t && t !== '·') cur.lines.push(t);
+  }
+  if (!posts.length) posts = String(raw).replace(/\r/g, '').split(/\n\s*\n/).map(b => b.trim()).filter(Boolean).map(b => ({ h: (b.match(/@[A-Za-z0-9_]{1,15}/) || [''])[0].toLowerCase(), min: null, lines: [b] }));
+  for (const p of posts) p.text = p.lines.filter(l => !/^[\d.,]+[KM]?$/i.test(l)).join(' ');
+  const n = posts.length, timed = posts.filter(p => p.min != null), w = m => timed.filter(p => p.min <= m), au = a => new Set(a.filter(p => p.h).map(p => p.h)), N = Math.max(n, 1);
+  const norm = t => t.toLowerCase().replace(/https?:\S+|@\w+|\d+/g, '').replace(/\s+/g, ' ').trim(), per = {};
+  for (const p of posts) if (p.h) per[p.h] = (per[p.h] || 0) + 1;
+  const maxMin = Math.max(0, ...timed.map(p => p.min)), hrs = Math.min(5, Math.floor((maxMin - 60) / 60)), baseKnown = timed.length >= 10 && hrs >= 2;
+  const bs = baseKnown ? timed.filter(p => p.min > 60 && p.min <= 60 + hrs * 60) : [];
+  const m = { n, nTimed: timed.length, nAuth: Object.keys(per).length, m15: w(15).length, m1h: w(60).length, m6h: w(360).length, a1: au(w(60)).size, a6: au(w(360)).size, baseKnown,
+    baseM: baseKnown ? bs.length / hrs : 0, baseA: baseKnown ? au(bs).size / hrs : 0, dup: n ? 1 - new Set(posts.map(p => norm(p.text))).size / n : 0, top: Math.max(0, ...Object.values(per)) / N,
+    repeat: Object.keys(per).length ? Object.values(per).filter(x => x > 1).length / Object.keys(per).length : 0, promo: posts.filter(p => PROMO.test(p.text)).length / N,
+    link: posts.filter(p => /https?:\/\/|t\.co\/|\b[\w-]+\.(com|io|fun|xyz|app)\b/i.test(p.text)).length / N, ca: ca ? posts.filter(p => p.text.includes(ca)).length : 0,
+    topAuth: Object.entries(per).sort((x, y) => y[1] - x[1]).slice(0, 5), F: [] };
+  const F = m.F;
+  if (!n) F.push('Nothing recognized in the pasted text.');
+  else {
+    if (n < 10) F.push(`Small sample (${n} posts): treat as anecdotal.`);
+    if (!m.nTimed) F.push('No post times recognized, so time windows are unavailable.');
+    if (!m.nAuth) F.push('No author handles recognized, so author metrics are unavailable.');
+    else if (m.nAuth < 5 && n >= 10) F.push('Very few distinct authors.');
+    if (m.dup > .4) F.push(`${Math.round(m.dup * 100)}% of posts are near-identical.`);
+    if (m.top > .3) F.push(`One account wrote ${Math.round(m.top * 100)}% of the posts.`);
+    if (m.promo > .5) F.push('Most posts use promotional wording (multipliers, gem, moon, rocket emoji).');
+    if (ca && m.ca / n < .5) F.push('Fewer than half the posts contain the contract address: ticker or name collisions are likely.');
+  }
+  return m;
+}
+function socFromPaste(m) {
+  return { source: 'manual-paste', collectedAt: new Date().toISOString(), t: Date.now(), sample: m.n, capped: true, m15: m.m15, m1h: m.m1h, m6h: m.m6h, authors1h: m.a1, authors6h: m.a6,
+    baseMentionsHr: m.baseKnown ? m.baseM : m.m1h, baseAuthorsHr: m.baseKnown ? m.baseA : m.a1, newAuthorRatio: 0, repeatAuthorRatio: m.repeat, topAuthorShare: m.top, dupRatio: m.dup, newAccountRatio: 0,
+    repostRatio: 0, replyRatio: 0, eng1h: 0, contractPosts: m.ca, aliasOnlyPosts: m.n - m.ca, links: [], unk: ['newAuthorRatio', 'newAccountRatio', 'repostRatio', 'replyRatio', 'eng1h', 'links'].concat(m.baseKnown ? [] : ['baseline']) };
+}
+function xres() {
+  const m = xRes; if (!m) return xMsg ? `<p class="mute">${esc(xMsg)}</p>` : '';
+  return `<h4>Result</h4>${lst([['Posts recognized', `${m.n} (${m.nTimed} with a time, ${m.nAuth} distinct authors)`], ['Mentions 15m / 1h / 6h', `${m.m15} / ${m.m1h} / ${m.m6h}`], ['Unique authors 1h / 6h', `${m.a1} / ${m.a6}`], ['Near-identical posts', pct(m.dup)], ['Top author share', pct(m.top)], ['Repeat authors', pct(m.repeat)], ['Promotional wording', pct(m.promo)], ['Posts with links', pct(m.link)], ['Posts containing the contract address', `${m.ca} of ${m.n}`]])}
+${m.topAuth.length ? `<p class="mute">Most frequent authors: ${m.topAuth.map(a => esc(a[0]) + ' (' + a[1] + ')').join(', ')}</p>` : ''}${m.F.map(f => `<p class="flag">⚠ ${esc(f)}</p>`).join('')}
+<p class="mute">Parsing is approximate and covers only what you copied. ${m.baseKnown ? '' : 'Too little history for a baseline, so no acceleration credit is given when saved. '}</p>
+<div class="row"><button data-act="xsave">Save as manual snapshot</button></div>${xMsg ? `<p class="mute">${esc(xMsg)}</p>` : ''}`;
+}
+function xview() {
+  const t = tokInfo(), L = t.ca || t.sym || t.name ? xlinks(t) : [], pick = rows.filter(r => watch[r.a] || cand[r.a]).concat(rows.filter(r => !(watch[r.a] || cand[r.a]))).slice(0, 80);
+  return `<h2>X Assist</h2><p class="mute">Free and manual. This opens X searches in new tabs and analyzes text you paste. Nothing is fetched from X by this app, and the search operators are X's own and may change.</p>
+<label for="xtok">Token</label><select id="xtok"><option value="">Enter manually…</option>${pick.map(r => `<option value="${esc(r.a)}"${r.a === xSel ? ' selected' : ''}>${esc(r.p.baseToken.symbol)} · ${esc(r.p.baseToken.name)}</option>`).join('')}</select>
+${xSel ? '' : `<label for="xca">Contract address</label><input id="xca" value="${esc(xMan.ca || '')}"><label for="xsym">Ticker (optional)</label><input id="xsym" value="${esc(xMan.sym || '')}"><label for="xname">Name (optional)</label><input id="xname" value="${esc(xMan.name || '')}">`}
+<h4>Search links</h4>${L.length ? `<ul class="r">${L.map(l => `<li><span>${esc(l[0])}</span><b><a href="${esc(l[1])}" target="_blank" rel="noopener noreferrer">Open on X</a></b></li>`).join('')}</ul>` : '<p class="mute">Pick a token or type a contract address, then re-select to refresh links.</p>'}
+<h4>Paste analyzer</h4><p class="mute">On X, open one of the searches, scroll to load posts, drag-select just the posts, copy, and paste here. Sidebars and ads pollute the result, so select carefully.</p>
+<label for="xpaste">Pasted X results</label><textarea id="xpaste" rows="8">${esc(xTxt)}</textarea><div class="row"><button data-act="xan">Analyze paste</button></div>${xres()}`;
+}
 /* UI */
 const col = l => ({ INVESTIGATE: 'var(--acc)', WATCH: 'var(--ok)', IGNORE: 'var(--mute)' }[l] || 'var(--bad)');
 const cls = l => l.replace(' ', '');
@@ -369,7 +445,7 @@ function acard(r) {
 <div class="mid"><h3>${esc(b.symbol)} <small>${esc(b.name)}</small></h3>
 <p class="chips"><span class="chip ${cls(t.label)}">${t.label}</span><span class="chip">${t.conf} confidence</span>${t.uncertain ? '<span class="chip warn">identity uncertain</span>' : ''}${riskChip(r)}</p>
 <dl><div><dt>Mentions 15m / 1h / 6h</dt><dd>${s.m15} / ${s.m1h} / ${s.m6h}</dd></div><div><dt>Unique authors</dt><dd>${s.authors1h}</dd></div><div><dt>New authors</dt><dd>${Math.round(s.newAuthorRatio * 100)}%</dd></div><div><dt>Liquidity</dt><dd>${fmt(p.liquidity?.usd)}</dd></div></dl>
-<p class="mute">Age ${ago(ageMin(p.pairCreatedAt))} · 1h volume ${fmt(p.volume?.h1)} · X data ${ago((Date.now() - s.t) / 6e4)} old · ${s.sample} posts${s.capped ? ' (capped)' : ''}</p></div>
+<p class="mute">Age ${ago(ageMin(p.pairCreatedAt))} · 1h volume ${fmt(p.volume?.h1)} · X data ${ago((Date.now() - s.t) / 6e4)} old · ${s.sample} posts${s.capped ? ' (capped)' : ''}${s.source === 'manual-paste' ? ' · manual paste' : ''}</p></div>
 <button class="star" data-star="${esc(r.a)}" aria-label="${watch[r.a] ? 'Remove from' : 'Add to'} watchlist">${watch[r.a] ? '★' : '☆'}</button></article>`;
 }
 function status() {
@@ -393,6 +469,7 @@ function render() {
 <h4>Release notes</h4><p class="mute" style="white-space:pre-wrap">${esc(String(BI.notes).replace(/`/g, ''))}</p>`;
     return;
   }
+  if (tab === 'xa') { app.innerHTML = xview(); return; }
   if (tab === 'hunt') { app.innerHTML = hview(); return; }
   if (tab === 'attn') {
     const l = list(), as = alerts.slice(0, 10);
@@ -417,13 +494,14 @@ function detail(a) {
   const r = rows.find(x => x.a === a); if (!r) return;
   const p = r.p, b = p.baseToken, s = soc[a], t = p.txns || {}, at = r.att, w = watch[a], pc = v => Math.round(Number(v) * 100) + '%';
   const li = l => `<ul class="r">${l.map(x => `<li><span>${x[0]}</span><b>${x[1]}</b></li>`).join('')}</ul>`;
+  const un = k => s?.unk?.includes(k) ? 'n/a (manual paste)' : '';
   const ext = (h, l) => `<a href="${h}" target="_blank" rel="noopener noreferrer">${l}</a>`;
   const clr = '<button data-act="rv" data-v="">Clear review</button>', st = $('#dlg').open ? $('#dlg').scrollTop : 0;
   const xs = !s ? `<p class="mute">UNKNOWN. ${cfg.social ? 'Not scanned yet.' : 'X source not configured (Settings).'}</p>`
     : !at ? `<p class="mute">You marked this as the wrong token, so its X data is ignored.</p><div class="row">${clr}</div>`
     : `<p class="chips"><span class="chip ${cls(at.label)}">Attention ${at.total} · ${at.label}</span><span class="chip">${at.conf} confidence</span>${at.uncertain ? '<span class="chip warn">identity uncertain</span>' : ''}</p>
-${li([['Mentions 15m / 1h / 6h', `${+s.m15} / ${+s.m1h} / ${+s.m6h}`], ['Unique authors 1h / 6h', `${+s.authors1h} / ${+s.authors6h}`], ['New-author ratio', pc(s.newAuthorRatio)], ['Repeat-author ratio', pc(s.repeatAuthorRatio)], ['Engagement, last hour', +s.eng1h], ['Reposts / replies (share of 1h activity)', `${pc(s.repostRatio)} / ${pc(s.replyRatio)}`], ['Duplicate text / top author / accounts under 30d', `${pc(s.dupRatio)} / ${pc(s.topAuthorShare)} / ${pc(s.newAccountRatio)}`]])}
-<p class="mute">Source ${esc(s.source)} · collected ${new Date(s.t).toLocaleTimeString()} · ${+s.sample} posts${s.capped ? ' · CAPPED: older hours incomplete, baseline unreliable' : ''} · matched by contract ${+s.contractPosts}, by name/alias only ${+s.aliasOnlyPosts}. Quality figures are indicators, not bot verdicts.</p>
+${li([['Mentions 15m / 1h / 6h', `${+s.m15} / ${+s.m1h} / ${+s.m6h}`], ['Unique authors 1h / 6h', `${+s.authors1h} / ${+s.authors6h}`], ['New-author ratio', un('newAuthorRatio') || pc(s.newAuthorRatio)], ['Repeat-author ratio', pc(s.repeatAuthorRatio)], ['Engagement, last hour', un('eng1h') || +s.eng1h], ['Reposts / replies (share of 1h activity)', un('repostRatio') || `${pc(s.repostRatio)} / ${pc(s.replyRatio)}`], ['Duplicate text / top author / accounts under 30d', `${pc(s.dupRatio)} / ${pc(s.topAuthorShare)} / ${un('newAccountRatio') ? 'n/a' : pc(s.newAccountRatio)}`]])}
+<p class="mute">Source ${esc(s.source)} · collected ${new Date(s.t).toLocaleTimeString()} · ${+s.sample} posts${s.capped ? ' · CAPPED: older hours incomplete, baseline unreliable' : ''} · matched by contract ${+s.contractPosts}, by name/alias only ${+s.aliasOnlyPosts}. Quality figures are indicators, not bot verdicts.</p>${un('baseline') ? '<p class="mute">Baseline unavailable: assumed equal to the current hour, so no acceleration credit is given.</p>' : ''}
 <h4>Attention score breakdown</h4><ul class="r">${at.R.map(x => `<li><span>${esc(x.t)}</span><b>${x.pts >= 0 ? '+' : ''}${x.pts.toFixed(1)}${x.max ? ' / ' + x.max : ''}</b></li>`).join('')}</ul>
 ${spark(hist[a])}<p>${(s.links || []).filter(u => /^https:\/\/x\.com\/i\/status\/\d+$/.test(u)).slice(0, 5).map((u, i) => ext(u, 'top post ' + (i + 1))).join(' · ')}</p>
 <div class="row"><button data-act="rv" data-v="ok">Identity looks right</button><button data-act="rv" data-v="bad">Wrong token</button>${review[a] ? clr : ''}</div>`;
@@ -473,6 +551,11 @@ document.addEventListener('click', e => {
   if (act === 'csv') return csv();
   if (act === 'scan') return scan();
   if (act === 'hexp') return csvH();
+  if (act === 'xan') { xRes = parsePaste(xTxt, tokInfo().ca); xMsg = xTxt.trim() ? '' : 'Paste some X results first.'; return render(); }
+  if (act === 'xsave') {
+    const t = tokInfo(); if (!t.ca || !xRes || !xRes.nTimed) { xMsg = 'Needs a contract address and posts with recognized times.'; return render(); }
+    soc[t.ca] = socFromPaste(xRes); LS.set('soc', soc); rescore(); xMsg = 'Saved as a manual, low-confidence snapshot. It appears in Early Attention when the token is in the feed.'; return render();
+  }
   if (act === 'tkclear') { delete tk[openAddr]; LS.set('tk', tk); rescore(); detail(openAddr); return render(); }
   if (act === 'tksave') {
     const n = id => { const v = $('#' + id).value.trim(); return v === '' ? null : +v; }, src = $('#tkSrc').value.trim();
@@ -506,8 +589,10 @@ document.addEventListener('change', e => {
   if (id === 'sort') { sortBy = v; LS.set('sort', v); render(); }
   if (id === 'hshow') { hShow = v; LS.set('hshow', v); render(); }
   if (id === 'hsort') { hSort = v; LS.set('hsort', v); render(); }
+  if (id === 'xtok') { xSel = v; xRes = null; xMsg = ''; render(); }
   if (id === 'hpre' && PRE[v]) { for (const k of Object.keys(PRE[v])) if (k !== 'name') cfg[k] = PRE[v][k]; LS.set('cfg', cfg); rescore(); syncCand(); render(); }
 });
+document.addEventListener('input', e => { const id = e.target.id; if (id === 'xpaste') xTxt = e.target.value.slice(0, 2e5); else if (id === 'xca' || id === 'xsym' || id === 'xname') xMan[id.slice(1)] = e.target.value.trim(); });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList?.contains('card')) open(e.target.dataset.a); });
 setInterval(() => { if (!document.hidden && tab !== 'settings' && !$('#dlg').open) load(); else status(); }, 60000);
 $('#ver').textContent = 'v' + BI.version + (BI.version === 'unbuilt' ? ' (dev)' : '');

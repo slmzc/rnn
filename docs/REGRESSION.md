@@ -8,6 +8,7 @@ Mark each item PASS / FAIL with the build ID. Existing behaviour must not regres
 **Watchlist**: starred tokens appear, notes persist after reload.
 **Early Attention**: without proxy shows "not configured" and no numbers; with proxy, numbers match the linked top posts.
 **50x Hunter**: default preset applies; presets and custom filters change results; status change persists; Rejected requires a reason; Watch/High Priority adds to Watchlist; no duplicate tokens; CSV export opens; scenarios show 5×/10×/20×/50×.
+**X Assist**: links open on x.com in a new tab; pasting sample text shows recognized post counts; warnings appear for duplicates/promo/top-author; saving creates a manual snapshot with n/a fields and no alerts.
 **On-chain risk**: after "Run on-chain check" holder concentration shows identified pools/burns separately; Token-2022 extension rows appear when relevant; unidentified owners link to Solscan; failing extensions force HIGH RISK.
 **Tokenomics**: unrun on-chain shows "no data"; saving without an https source is rejected; a sourced entry changes the score; weights in Settings change it; clearing removes it.
 **Settings**: save/reset work; provider status shows OK/Failed/Not configured correctly.

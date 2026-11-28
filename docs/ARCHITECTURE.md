@@ -1,10 +1,10 @@
-# Architecture (as of v0.5.0)
+# Architecture (as of v0.6.0)
 
 Static, client-only PWA (no framework, no database). Hosted on Vercel or GitHub Pages from `dist/`, produced by `node scripts/build.js`.
 
 | File | Role |
 |---|---|
-| `index.html` | Shell, styles, nav (Radar, Early Attention, 50x Hunter, Watchlist, Settings) |
+| `index.html` | Shell, styles, nav (Radar, Early Attention, 50x Hunter, X Assist, Watchlist, Settings) |
 | `app.js` | All logic: discovery, scoring, risk checks, attention, hunter, alerts, UI |
 | `sw.js` | Service worker (network-first, same-origin only; provider calls are never cached) |
 | `scripts/build.js` | Injects `build-info.js` (version from `package.json`, git ID, time, release notes) and copies to `dist/` |
@@ -28,3 +28,6 @@ No provider secret is in client code. The X token is a Worker secret; the option
 - Holder analysis only sees the 20 largest token accounts and identifies only known pool owners and burn addresses. Sell simulation, LP lock/burn, deployer history and wallet clusters are UNKNOWN (need providers).
 - Alerts fire only while the app is open. No server-side history; data lives in one browser.
 - Not built yet: M2 remaining (automatic allocation/vesting/unlock data), M3 advanced on-chain, M4 smart money, M6 narratives, M7 AI analyst, M8 unified score, M9 catalysts, M10 server monitoring, M11 backtesting, M12 portfolio, M13 optimization.
+
+## X Assist
+Client-side only. Builds x.com search URLs and parses pasted text (handle line followed by a time token starts a post; fallback splits on blank lines). Saves optional `soc` records with `source: "manual-paste"` and an `unk` list of fields that are unknown.

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.0] - 2026-11-28
+- Added X Assist, a free and manual way to research a token on X without the paid API: one-click X search links (contract address, ticker, name, last hour, without reposts, with links, 5+ likes, replies) and a Paste Analyzer for text you copy from X search results.
+- The Paste Analyzer reports mentions per window, distinct authors, near-identical posts, top-author share, repeat authors, promotional wording, link share and contract-address share, with plain-language warnings. Parsing is approximate and covers only what was pasted.
+- A paste can be saved as a manual, low-confidence attention snapshot: unknown fields are shown as n/a, the sample is marked capped, and when there is too little history the baseline is neutral so no acceleration credit is given. Manual snapshots never trigger alerts.
+- The app does not fetch anything from X in this mode. X search operators are X's own and may change.
+
 ## [0.5.0] - 2026-11-28
 - Roadmap M3, partial: Advanced On-chain Risk using free Solana RPC only. Statuses are now PASS, FAIL, WARNING, UNKNOWN (FLAG renamed FAIL).
 - Holder analysis: owners of the 20 largest token accounts are resolved; identified liquidity pools (pair address, Raydium authorities) and burn addresses are separated; the remaining top-10 owners are "unidentified" and never treated as safe. Overall and tokenomics scores use this adjusted figure.

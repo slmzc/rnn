@@ -1,4 +1,4 @@
-# Early Viral Coin Radar v0.5.0
+# Early Viral Coin Radar v0.6.0
 
 Static PWA that ranks new Solana tokens into an investigation queue. Research tool only: no wallets, signing or trading, and a score never means a token is safe. See `CHANGELOG.md`.
 
@@ -29,3 +29,6 @@ How it works: one query per token (contract address plus token name and your ver
 ## 50x Opportunity Hunter (v0.3.0)
 Own tab with configurable screening (default $5M–$10M market cap, 100M–1B supply, $100K liquidity, FDV/MC preferred at 2× or below). Candidates carry a status and are kept one per token. Details: `docs/ARCHITECTURE.md`; release checks: `docs/REGRESSION.md`.
 Before merging a release: `git checkout -b dev/v0.3.0`, test on a Vercel preview, then merge and `git tag v0.3.0`. Roadmap milestones M2–M13 are not built yet.
+
+## X Assist (v0.6.0)
+Free manual X research: search-link generator plus a Paste Analyzer. For paid, automated data use the Worker (see "X attention"). Costs per X docs at the time of writing: $0.005 per post read, $0.010 per user read, $0.005 per Counts request; check the Developer Console.
