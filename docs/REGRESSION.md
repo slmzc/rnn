@@ -8,6 +8,7 @@ Mark each item PASS / FAIL with the build ID. Existing behaviour must not regres
 **Watchlist**: starred tokens appear, notes persist after reload.
 **Early Attention**: without proxy shows "not configured" and no numbers; with proxy, numbers match the linked top posts.
 **50x Hunter**: default preset applies; presets and custom filters change results; status change persists; Rejected requires a reason; Watch/High Priority adds to Watchlist; no duplicate tokens; CSV export opens; scenarios show 5×/10×/20×/50×.
+**Tokenomics**: unrun on-chain shows "no data"; saving without an https source is rejected; a sourced entry changes the score; weights in Settings change it; clearing removes it.
 **Settings**: save/reset work; provider status shows OK/Failed/Not configured correctly.
 **Alerts**: rule fires once per cooldown; entry opens the right token.
 **Security**: no keys in `app.js`/repo; X proxy key only in browser storage.

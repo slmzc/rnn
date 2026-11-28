@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0] - 2026-11-28
+- Roadmap M2, partial: Tokenomics Intelligence. Score v1.0 (supply structure 20, FDV/market cap 20, unlock risk 25, insider allocation 20, utility 15; weights configurable in Settings and the version is shown). Only verified (on-chain) or sourced (manual with https link) inputs count; components without data show "no data", earn no points (the score is out of 100 across all weights) and lower confidence; the number of assessable points is displayed.
+- Risk indicators: unverified supply, active mint authority, concentrated top-10 wallets, supply discrepancy, large unlock within 30 days, high insider allocation, unknown allocation.
+- On-chain check now also records the top-1 holder share.
+- Hunter cards show the tokenomics score; sort by tokenomics; CSV includes it.
+- Not available automatically (manual entry only): allocations, vesting, unlock dates, emissions, burns, utility. Circulating supply stays unverified.
+
 ## [0.3.1] - 2026-11-28
 - Fixed: Hunter rank no longer awards the FDV/market cap points when the ratio is unverified. DexScreener frequently reports market cap equal to FDV, so a 1.00x ratio is now shown as "unverified" and excluded from the rank (the rank is scaled over the checks that have data). Ranks of tokens that previously looked alike now spread out.
 - CSV export writes "unverified" instead of 1.00 in that case; FDV/MC sorting puts unverified tokens last.

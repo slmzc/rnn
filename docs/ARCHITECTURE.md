@@ -1,4 +1,4 @@
-# Architecture (as of v0.3.0)
+# Architecture (as of v0.4.0)
 
 Static, client-only PWA (no framework, no database). Hosted on Vercel or GitHub Pages from `dist/`, produced by `node scripts/build.js`.
 
@@ -17,7 +17,7 @@ Static, client-only PWA (no framework, no database). Hosted on Vercel or GitHub 
 - **X** via your Worker (optional). Not verified against live data.
 
 ## Storage (browser localStorage only)
-`cfg`, `watch`, `risk`, `soc`, `hist`, `alerts`, `alias`, `review`, `cand` (hunter candidates), `sort`, `hshow`, `hsort`.
+`cfg`, `watch`, `risk`, `soc`, `hist`, `alerts`, `alias`, `review`, `cand` (hunter candidates), `tk` (sourced tokenomics), `sort`, `hshow`, `hsort`.
 
 ## Secrets
 No provider secret is in client code. The X token is a Worker secret; the optional proxy key is typed by the user and stays in their browser.
@@ -27,4 +27,4 @@ No provider secret is in client code. The X token is a Worker secret; the option
 - Supply is an estimate (FDV ÷ price) until the on-chain check runs; circulating supply is not verified.
 - Holder concentration includes pool vaults. Lock/burn, creator holdings and sell simulation are UNKNOWN.
 - Alerts fire only while the app is open. No server-side history; data lives in one browser.
-- Not built yet: M2 tokenomics, M3 advanced on-chain, M4 smart money, M6 narratives, M7 AI analyst, M8 unified score, M9 catalysts, M10 server monitoring, M11 backtesting, M12 portfolio, M13 optimization.
+- Not built yet: M2 remaining (automatic allocation/vesting/unlock data), M3 advanced on-chain, M4 smart money, M6 narratives, M7 AI analyst, M8 unified score, M9 catalysts, M10 server monitoring, M11 backtesting, M12 portfolio, M13 optimization.

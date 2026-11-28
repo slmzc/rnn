@@ -7,12 +7,12 @@ const LS = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
 const DEF = { minLiq: 10000, minAgeMin: 15, maxAgeH: 72, minMcap: 50000, maxMcap: 2000000,
-  rpc: 'https://api.mainnet-beta.solana.com', social: '', socialKey: '', scanTop: 8, alertAccel: 3, alertGrowth: 2, alertMinAuthors: 15, alertCooldown: 60, hMcMin: 5e6, hMcMax: 1e7, hSupMin: 1e8, hSupMax: 1e9, hLiqMin: 1e5, hFdvMax: 2, hCapital: 1000 };
+  rpc: 'https://api.mainnet-beta.solana.com', social: '', socialKey: '', scanTop: 8, alertAccel: 3, alertGrowth: 2, alertMinAuthors: 15, alertCooldown: 60, hMcMin: 5e6, hMcMax: 1e7, hSupMin: 1e8, hSupMax: 1e9, hLiqMin: 1e5, hFdvMax: 2, hCapital: 1000, tkSup: 20, tkFdv: 20, tkUnl: 25, tkIns: 20, tkUtil: 15 };
 const DS = 'https://api.dexscreener.com';
 let cfg = { ...DEF, ...LS.get('cfg', {}) }, watch = LS.get('watch', {}), risk = LS.get('risk', {}), soc = LS.get('soc', {});
 let rows = [], tab = 'radar', fetchedAt = 0, err = '', hidden = 0, openAddr = null, busy = false, scanning = false;
 const BI = window.BUILD_INFO || { version: 'unbuilt', time: '', id: 'local', notes: 'Run node scripts/build.js to inject version metadata.' };
-let sortBy = LS.get('sort', 'score'), cand = LS.get('cand', {}), hShow = LS.get('hshow', 'active'), hSort = LS.get('hsort', 'rank'), hist = LS.get('hist', {}), alerts = LS.get('alerts', []), alias = LS.get('alias', {}), review = LS.get('review', {}), health = {}, scanMsg = '';
+let sortBy = LS.get('sort', 'score'), cand = LS.get('cand', {}), tk = LS.get('tk', {}), hShow = LS.get('hshow', 'active'), hSort = LS.get('hsort', 'rank'), hist = LS.get('hist', {}), alerts = LS.get('alerts', []), alias = LS.get('alias', {}), review = LS.get('review', {}), health = {}, scanMsg = '';
 
 const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const fmt = n => n == null ? '—' : n >= 1e6 ? '$' + (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? '$' + (n / 1e3).toFixed(1) + 'K' : '$' + n.toFixed(0);
@@ -86,7 +86,7 @@ function score(p, boosted, rk) {
   if (!(liq >= cfg.minLiq)) label = 'REJECT';
   return { total, conf, label, R, flags, avail: av, mkFrac, checks: checks(p, rk) };
 }
-const build = (p, boosted, src = []) => { const a = p.baseToken.address, o = { a, p, boosted, src, ...score(p, boosted, risk[a]) }; o.att = attention(o); o.sup = supplyOf(p, risk[a]); o.hn = hunter(o); return o; };
+const build = (p, boosted, src = []) => { const a = p.baseToken.address, o = { a, p, boosted, src, ...score(p, boosted, risk[a]) }; o.att = attention(o); o.sup = supplyOf(p, risk[a]); o.hn = hunter(o); o.tk = tokenomics(o); return o; };
 const rescore = () => { rows = rows.map(r => build(r.p, r.boosted, r.src)); };
 
 /* M4: on-chain checks straight from a Solana RPC (UNKNOWN until run). */
@@ -100,7 +100,7 @@ async function runRisk(a) {
   const i = acc?.value?.data?.parsed?.info;
   if (!i) throw new Error('Not a readable SPL token mint');
   const total = Number(sup.value.amount), top = big.value.slice(0, 10).reduce((s, x) => s + Number(x.amount), 0);
-  risk[a] = { t: Date.now(), mint: i.mintAuthority || null, freeze: i.freezeAuthority || null, top10: total ? top / total : null, supply: Number(sup.value.uiAmountString) || total / 10 ** (sup.value.decimals || 0) };
+  risk[a] = { t: Date.now(), mint: i.mintAuthority || null, freeze: i.freezeAuthority || null, top10: total ? top / total : null, top1: total ? Number(big.value[0]?.amount || 0) / total : null, supply: Number(sup.value.uiAmountString) || total / 10 ** (sup.value.decimals || 0) };
   LS.set('risk', risk); health.rpc = { ok: true, t: Date.now() };
 }
 /* M3 stub: optional proxy you host (e.g. a Cloudflare Worker holding the X API key). */
@@ -182,6 +182,7 @@ const PRE = {
   wide: { name: 'Wider net ($1M–$25M)', hMcMin: 1e6, hMcMax: 2.5e7, hSupMin: 5e7, hSupMax: 5e9, hLiqMin: 5e4, hFdvMax: 3 },
   micro: { name: 'Micro caps ($0.5M–$5M)', hMcMin: 5e5, hMcMax: 5e6, hSupMin: 1e7, hSupMax: 5e9, hLiqMin: 2.5e4, hFdvMax: 3 }
 };
+const TK_VER = '1.0', pct = v => Math.round(Number(v) * 100) + '%';
 const STAT = ['New', 'Research', 'Watch', 'High Priority', 'Rejected', 'Archived'];
 // DexScreener often reports market cap = FDV when circulating supply is unknown, so a ratio of ~1.00 is unverified, not "no dilution".
 const fdvMc = p => { const mc = p.marketCap, fd = p.fdv; return mc > 0 && fd > 0 ? { ratio: fd / mc, known: Math.abs(fd / mc - 1) > 0.005 } : { ratio: null, known: false }; };
@@ -214,7 +215,7 @@ function syncCand() {   // one record per token address; created the first time 
 function hlist() {
   const act = ['New', 'Research', 'Watch', 'High Priority'], keep = ['Research', 'Watch', 'High Priority'], mc = r => r.p.marketCap ?? r.p.fdv ?? 0, rt = r => { const f = fdvMc(r.p); return f.known ? f.ratio : 99; };
   const l = rows.filter(r => { const c = cand[r.a]; if (!c) return false; if (hShow === 'all') return true; if (hShow === 'active') return act.includes(c.status) && (r.hn.inBand || keep.includes(c.status)); return c.status === hShow; });
-  const k = { rank: r => r.hn.rank, mcap: mc, liq: r => r.p.liquidity?.usd || 0, new: r => cand[r.a].t, fdv: r => -rt(r) }[hSort] || (r => r.hn.rank), bad = r => r.label === 'HIGH RISK' || r.label === 'REJECT';
+  const k = { rank: r => r.hn.rank, mcap: mc, liq: r => r.p.liquidity?.usd || 0, new: r => cand[r.a].t, fdv: r => -rt(r), tk: r => r.tk.score ?? -1 }[hSort] || (r => r.hn.rank), bad = r => r.label === 'HIGH RISK' || r.label === 'REJECT';
   return l.sort((x, y) => bad(x) - bad(y) || k(y) - k(x));
 }
 function hcard(r) {
@@ -222,7 +223,7 @@ function hcard(r) {
   return `<article class="card" tabindex="0" data-a="${esc(r.a)}">
 <div class="ring" style="--s:${h.rank};--c:${bad ? 'var(--bad)' : 'var(--acc)'}"><b>${h.rank}</b></div>
 <div class="mid"><h3>${esc(b.symbol)} <small>${esc(b.name)}</small></h3>
-<p class="chips"><span class="chip ${c.status === 'High Priority' ? 'INVESTIGATE' : c.status === 'Rejected' ? 'bad' : ''}">${esc(c.status)}</span>${bad ? `<span class="chip bad">${r.label}</span>` : ''}<span class="chip">${h.conf} confidence</span>${h.inBand ? '' : '<span class="chip warn">outside filters</span>'}${riskChip(r)}</p>
+<p class="chips"><span class="chip ${c.status === 'High Priority' ? 'INVESTIGATE' : c.status === 'Rejected' ? 'bad' : ''}">${esc(c.status)}</span>${bad ? `<span class="chip bad">${r.label}</span>` : ''}<span class="chip">${h.conf} confidence</span>${h.inBand ? '' : '<span class="chip warn">outside filters</span>'}<span class="chip">${r.tk.score == null ? 'Tokenomics UNKNOWN' : 'Tokenomics ' + r.tk.score + ' · ' + r.tk.conf}</span>${riskChip(r)}</p>
 <dl><div><dt>Mkt cap</dt><dd>${fmt(mc)}</dd></div><div><dt>Supply</dt><dd>${r.sup.total ? compact(r.sup.total) + (r.sup.src === 'derived' ? '*' : '') : '—'}</dd></div><div><dt>Liquidity</dt><dd>${fmt(p.liquidity?.usd)}</dd></div><div><dt>FDV/MC</dt><dd>${ratio ? ratio.toFixed(2) + '×' : 'unverified'}</dd></div></dl></div>
 <button class="star" data-star="${esc(r.a)}" aria-label="${watch[r.a] ? 'Remove from' : 'Add to'} watchlist">${watch[r.a] ? '★' : '☆'}</button></article>`;
 }
@@ -230,7 +231,7 @@ function hview() {
   const l = hlist(), f = (k, lb) => `<label for="${k}">${lb}</label><input id="${k}" type="number" value="${cfg[k]}">`;
   const cur = Object.keys(PRE).find(k => Object.keys(PRE[k]).every(x => x === 'name' || cfg[x] === PRE[k][x])) || 'custom';
   const opt = (v, t, s) => `<option value="${v}"${s === v ? ' selected' : ''}>${t}</option>`;
-  return `<h2>50x Opportunity Hunter</h2><div class="bar"><button data-act="refresh"${busy ? ' disabled' : ''}>${busy ? 'Refreshing…' : 'Refresh'}</button><label class="mute" for="hpre">Preset</label><select id="hpre">${Object.keys(PRE).map(k => opt(k, PRE[k].name, cur)).join('')}${opt('custom', 'Custom', cur)}</select><label class="mute" for="hshow">Show</label><select id="hshow">${[['active', 'Active'], ['all', 'All'], ...STAT.map(x => [x, x])].map(o => opt(o[0], o[1], hShow)).join('')}</select><label class="mute" for="hsort">Sort</label><select id="hsort">${[['rank', 'Interim rank'], ['mcap', 'Market cap'], ['liq', 'Liquidity'], ['new', 'First seen'], ['fdv', 'FDV/MC']].map(o => opt(o[0], o[1], hSort)).join('')}</select><button data-act="hexp">Export CSV</button></div>
+  return `<h2>50x Opportunity Hunter</h2><div class="bar"><button data-act="refresh"${busy ? ' disabled' : ''}>${busy ? 'Refreshing…' : 'Refresh'}</button><label class="mute" for="hpre">Preset</label><select id="hpre">${Object.keys(PRE).map(k => opt(k, PRE[k].name, cur)).join('')}${opt('custom', 'Custom', cur)}</select><label class="mute" for="hshow">Show</label><select id="hshow">${[['active', 'Active'], ['all', 'All'], ...STAT.map(x => [x, x])].map(o => opt(o[0], o[1], hShow)).join('')}</select><label class="mute" for="hsort">Sort</label><select id="hsort">${[['rank', 'Interim rank'], ['mcap', 'Market cap'], ['liq', 'Liquidity'], ['new', 'First seen'], ['fdv', 'FDV/MC'], ['tk', 'Tokenomics']].map(o => opt(o[0], o[1], hSort)).join('')}</select><button data-act="hexp">Export CSV</button></div>
 <details><summary>Filters (all configurable)</summary>${f('hMcMin', 'Market cap minimum (USD)')}${f('hMcMax', 'Market cap maximum (USD)')}${f('hSupMin', 'Total supply minimum')}${f('hSupMax', 'Total supply maximum')}${f('hLiqMin', 'Liquidity minimum (USD)')}${f('hFdvMax', 'Preferred FDV / market cap, at most (×; soft, lowers rank only)')}${f('hCapital', 'Hypothetical capital for scenarios (USD)')}<div class="row"><button data-act="happly">Apply filters</button></div></details>
 <p class="mute">${l.length} candidates · Solana · market data ${fetchedAt ? new Date(fetchedAt).toLocaleTimeString() : 'not loaded'}. * supply estimated as FDV ÷ price until you run the on-chain check. Discovery covers DexScreener profiles/boosts and GeckoTerminal trending/new pools, not the whole chain. The interim rank is not the Opportunity Score and never estimates the chance of a 50× move.</p>` +
     (err ? `<p class="flag">Could not load data: ${esc(err)}.</p>` : '') + (l.length ? `<div class="grid">${l.map(hcard).join('')}</div>` : `<p class="empty">${busy ? 'Scanning…' : 'No candidates match. Loosen the filters or pick another preset.'}</p>`);
@@ -250,10 +251,51 @@ ${lst([['Total supply', sp.total ? `${compact(sp.total)} (${sp.src === 'on-chain
 <p class="mute">Illustrative arithmetic, not a forecast. It ignores dilution, slippage, fees and exit liquidity (liquidity is ${mc && p.liquidity?.usd ? ((p.liquidity.usd / mc) * 100).toFixed(1) + '% of market cap' : 'unknown'}).</p>${lst(sc)}
 <p class="mute">First seen ${c ? new Date(c.t).toLocaleString() : '—'} · market data ${fetchedAt ? new Date(fetchedAt).toLocaleTimeString() : '—'} · on-chain ${rk ? new Date(rk.t).toLocaleTimeString() : 'not checked'}<br>Found via: ${(r.src || []).map(x => SL[x]).filter(Boolean).join(', ') || '—'}. Market data: DexScreener pairs API.</p>`;
 }
+/* M2 (partial): tokenomics score v1.0. Only verified or sourced inputs count; no data is shown as "no data", never as zero risk. */
+function tokenomics(r) {
+  const rk = risk[r.a], m = tk[r.a], fm = fdvMc(r.p), R = [], F = [], W = [cfg.tkSup, cfg.tkFdv, cfg.tkUnl, cfg.tkIns, cfg.tkUtil];
+  let e = 0, av = 0;
+  const add = (t, f, max) => { R.push({ t, pts: f * max, max }); e += f * max; av += max; };
+  const na = (t, max) => R.push({ t, pts: 0, max, na: true });
+  const ok = m && /^https:\/\//.test(m.src || '');
+  if (rk && r.sup.src === 'on-chain') {
+    add(`Verified supply ${compact(r.sup.total)}; mint ${rk.mint ? 'ACTIVE' : 'revoked'}; top-10 hold ${rk.top10 == null ? '?' : pct(rk.top10)}${rk.top1 != null ? ', top-1 ' + pct(rk.top1) : ''}`, (rk.mint ? .25 : 1) * (rk.top10 == null ? .5 : rk.top10 <= .5 ? 1 : rk.top10 <= .7 ? .6 : .2), cfg.tkSup);
+    if (rk.mint) F.push('Mint authority active: supply is not fixed');
+    if (rk.top10 > .6) F.push(`Top-10 wallets hold ${pct(rk.top10)} (may include pool vaults)`);
+    if (r.sup.derived && Math.abs(r.sup.derived / r.sup.total - 1) > .1) F.push('DexScreener-implied supply differs from on-chain by over 10%');
+  } else { na('Supply structure: run the on-chain check', cfg.tkSup); F.push('Total supply is an unverified estimate'); }
+  if (fm.known) add(`FDV / market cap ${fm.ratio.toFixed(2)}×`, cl(cfg.hFdvMax / fm.ratio), cfg.tkFdv); else na('FDV / market cap unverified', cfg.tkFdv);
+  if (ok && m.unlockPct != null) {
+    const d = m.unlockDate ? (Date.parse(m.unlockDate) - Date.now()) / 864e5 : null, soon = d != null && d >= 0 && d <= 30;
+    add(m.unlockPct ? `Next unlock ${m.unlockPct}% of supply${d != null ? ' in ' + Math.round(d) + ' days' : ''}` : 'No unlocks reported (sourced)', m.unlockPct ? 1 - cl(m.unlockPct / (soon ? 5 : 15)) : 1, cfg.tkUnl);
+    if (soon && m.unlockPct >= 5) F.push(`Large unlock (${m.unlockPct}%) within 30 days`);
+  } else na('Unlock risk: no sourced data', cfg.tkUnl);
+  if (ok && m.team != null && m.investor != null) {
+    const ins = m.team + m.investor; add(`Team + investor allocation ${ins}%`, 1 - cl((ins - 15) / 35), cfg.tkIns);
+    if (ins > 40) F.push(`High insider allocation (${ins}%)`);
+  } else { na('Insider allocation: no sourced data', cfg.tkIns); F.push('Allocation and vesting are UNKNOWN (no sourced data)'); }
+  if (ok && m.util) add(`Utility: ${m.util}`, { Unclear: 0, Some: .5, Clear: 1 }[m.util] ?? 0, cfg.tkUtil); else na('Utility and demand: no sourced data', cfg.tkUtil);
+  const cov = av / (W.reduce((a, b) => a + b, 0) || 1);
+  const tot = W.reduce((a, b) => a + b, 0) || 1;   // missing data earns no points; the score is out of all weights
+  return { score: av ? Math.round(100 * e / tot) : null, assessable: Math.round(100 * av / tot), coverage: cov, conf: cov >= .8 ? 'High' : cov >= .5 ? 'Medium' : 'Low', R, F };
+}
+function tkblock(r) {
+  const t = r.tk, m = tk[r.a] || {}, v = k => esc(m[k] ?? '');
+  return `<h4>Tokenomics (score v${TK_VER})</h4><p class="chips"><span class="chip">${t.score == null ? 'No score' : 'Score ' + t.score}</span><span class="chip">${t.assessable} of 100 points assessable</span><span class="chip">${t.conf} confidence</span></p>
+${t.F.map(f => `<p class="flag">⚠ ${esc(f)}</p>`).join('')}
+<ul class="r">${t.R.map(x => `<li><span>${esc(x.t)}</span><b>${x.na ? 'no data' : x.pts.toFixed(1) + ' / ' + x.max}</b></li>`).join('')}</ul>
+<details><summary>Enter sourced tokenomics</summary>
+<label for="tkTeam">Team allocation (%)</label><input id="tkTeam" type="number" value="${v('team')}"><label for="tkInv">Investor allocation (%)</label><input id="tkInv" type="number" value="${v('investor')}"><label for="tkTre">Treasury allocation (%)</label><input id="tkTre" type="number" value="${v('treasury')}">
+<label for="tkUnlP">Next unlock (% of total supply; 0 = none)</label><input id="tkUnlP" type="number" value="${v('unlockPct')}"><label for="tkUnlD">Next unlock date</label><input id="tkUnlD" type="date" value="${v('unlockDate')}">
+<label for="tkUtil">Utility and demand</label><select id="tkUtil">${['', 'Unclear', 'Some', 'Clear'].map(o => `<option${m.util === o || (!m.util && !o) ? ' selected' : ''}>${o}</option>`).join('')}</select>
+<label for="tkSrc">Source link (https, required)</label><input id="tkSrc" type="url" value="${v('src')}"><label for="tkNote">Note</label><input id="tkNote" value="${v('note')}">
+<div class="row"><button data-act="tksave">Save tokenomics</button><button data-act="tkclear">Clear</button></div></details>
+<p class="mute">Figures you enter count only with a source link. No data is never treated as zero risk. Unlocks, vesting and allocations have no free automatic source yet.</p>`;
+}
 function csvH() {
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-  const head = ['symbol', 'name', 'token', 'status', 'rejection_reason', 'first_seen', 'interim_rank', 'confidence', 'mcap_usd', 'fdv_usd', 'fdv_mc', 'total_supply', 'supply_source', 'liquidity_usd', 'vol_1h', 'price_usd', 'risk_flags', 'risk_unknown', 'sources', 'url', 'fetched_at'];
-  const body = hlist().map(r => { const p = r.p, c = cand[r.a], mc = p.marketCap ?? p.fdv; return [p.baseToken.symbol, p.baseToken.name, r.a, c.status, c.reason, new Date(c.t).toISOString(), r.hn.rank, r.hn.conf, mc, p.fdv, fdvMc(p).known ? fdvMc(p).ratio.toFixed(2) : 'unverified', r.sup.total, r.sup.src, p.liquidity?.usd, p.volume?.h1, p.priceUsd, r.checks.filter(x => x.s === 'FLAG').map(x => x.n).join('; '), r.checks.filter(x => x.s === 'UNKNOWN').length, (r.src || []).join('+'), p.url, new Date(fetchedAt).toISOString()].map(q).join(','); });
+  const head = ['symbol', 'name', 'token', 'status', 'rejection_reason', 'first_seen', 'interim_rank', 'confidence', 'mcap_usd', 'fdv_usd', 'fdv_mc', 'total_supply', 'supply_source', 'liquidity_usd', 'vol_1h', 'price_usd', 'risk_flags', 'risk_unknown', 'tokenomics_score', 'tokenomics_confidence', 'tokenomics_coverage', 'sources', 'url', 'fetched_at'];
+  const body = hlist().map(r => { const p = r.p, c = cand[r.a], mc = p.marketCap ?? p.fdv; return [p.baseToken.symbol, p.baseToken.name, r.a, c.status, c.reason, new Date(c.t).toISOString(), r.hn.rank, r.hn.conf, mc, p.fdv, fdvMc(p).known ? fdvMc(p).ratio.toFixed(2) : 'unverified', r.sup.total, r.sup.src, p.liquidity?.usd, p.volume?.h1, p.priceUsd, r.checks.filter(x => x.s === 'FLAG').map(x => x.n).join('; '), r.checks.filter(x => x.s === 'UNKNOWN').length, r.tk.score, r.tk.conf, Math.round(r.tk.coverage * 100) + '%', (r.src || []).join('+'), p.url, new Date(fetchedAt).toISOString()].map(q).join(','); });
   const u = URL.createObjectURL(new Blob([[head.join(','), ...body].join('\n')], { type: 'text/csv' }));
   Object.assign(document.createElement('a'), { href: u, download: 'hunter-candidates.csv' }).click();
   setTimeout(() => URL.revokeObjectURL(u), 1000);
@@ -306,7 +348,7 @@ function render() {
     app.innerHTML = `<h2>Filters</h2>${f('minLiq', 'Minimum liquidity (USD)')}${f('minAgeMin', 'Minimum pair age (minutes)')}${f('maxAgeH', 'Maximum pair age (hours)')}${f('minMcap', 'Minimum market cap / FDV (USD)')}${f('maxMcap', 'Maximum market cap / FDV (USD)')}
 <h2>Providers</h2>${f('rpc', 'Solana RPC URL', 'url')}${f('social', 'X proxy (Worker) URL', 'url')}${f('socialKey', 'X proxy access key (stored only in this browser)', 'password')}${f('scanTop', 'Tokens per X scan')}
 <h4>Provider status</h4><ul class="r">${pv('DexScreener', health.dex)}${pv('GeckoTerminal', health.gt)}${pv('Solana RPC', health.rpc)}${pv('X proxy', health.x, !cfg.social)}</ul>
-<h2>Alert rules</h2>${f('alertAccel', 'Mentions vs baseline, at least (×)')}${f('alertGrowth', 'Unique authors vs baseline, at least (×)')}${f('alertMinAuthors', 'Minimum unique authors in 1h')}${f('alertCooldown', 'Cooldown per token (minutes)')}
+<h2>Tokenomics score weights (v${TK_VER})</h2>${f('tkSup', 'Supply structure')}${f('tkFdv', 'FDV / market cap')}${f('tkUnl', 'Unlock risk')}${f('tkIns', 'Insider allocation')}${f('tkUtil', 'Utility and demand')}<h2>Alert rules</h2>${f('alertAccel', 'Mentions vs baseline, at least (×)')}${f('alertGrowth', 'Unique authors vs baseline, at least (×)')}${f('alertMinAuthors', 'Minimum unique authors in 1h')}${f('alertCooldown', 'Cooldown per token (minutes)')}
 <p class="mute">Alerts fire while the app is open. Telegram and email need a scheduled server job and are not included.</p>
 <div class="row"><button data-act="save">Save settings</button><button data-act="reset">Reset to defaults</button></div>
 <h2>About</h2><ul class="r"><li><span>Version</span><b>${esc(BI.version)}</b></li><li><span>Build time</span><b>${esc(BI.time || '—')}</b></li><li><span>Build ID</span><b>${esc(BI.id)}</b></li></ul>
@@ -350,7 +392,7 @@ ${spark(hist[a])}<p>${(s.links || []).filter(u => /^https:\/\/x\.com\/i\/status\
   $('#dlg').innerHTML = `<h2>${esc(b.symbol)} <small class="mute">${esc(b.name)}</small></h2>
 <p class="chips"><span class="chip ${cls(r.label)}">${r.label}</span><span class="chip">Overall ${r.total}</span><span class="chip">${r.conf} confidence</span>${r.boosted ? '<span class="chip warn">boosted</span>' : ''}</p>
 ${r.flags.map(f => `<p class="flag">⚠ ${esc(f)}</p>`).join('')}
-${hblock(r)}<h4>X attention</h4>${xs}${cfg.social ? '<div class="row"><button data-act="social">Check X attention</button></div>' : ''}
+${hblock(r)}${tkblock(r)}<h4>X attention</h4>${xs}${cfg.social ? '<div class="row"><button data-act="social">Check X attention</button></div>' : ''}
 <label for="alias">Verified aliases (comma-separated; searched together with the contract)</label><input id="alias" value="${esc((alias[a] || []).join(', '))}"><div class="row"><button data-act="alias">Save aliases</button></div>
 <h4>Risk checks</h4><ul class="r">${r.checks.map(c => `<li><span>${esc(c.n)} <small class="mute">${esc(c.note)}</small></span><b class="${c.s === 'FLAG' ? 'flag' : ''}">${c.s}</b></li>`).join('')}</ul><div class="row"><button data-act="risk">${risk[a] ? 'Re-run' : 'Run'} on-chain check</button></div>
 <h4>Market</h4>${li([['Pair age', ago(ageMin(p.pairCreatedAt))], ['Liquidity / FDV', `${fmt(p.liquidity?.usd)} / ${fmt(p.fdv)}`], ['Volume 1h / 6h / 24h', `${fmt(p.volume?.h1)} / ${fmt(p.volume?.h6)} / ${fmt(p.volume?.h24)}`], ['1h buys / sells', t.h1 ? t.h1.buys + ' / ' + t.h1.sells : '—'], ['DEX', esc(p.dexId)]])}
@@ -393,6 +435,15 @@ document.addEventListener('click', e => {
   if (act === 'csv') return csv();
   if (act === 'scan') return scan();
   if (act === 'hexp') return csvH();
+  if (act === 'tkclear') { delete tk[openAddr]; LS.set('tk', tk); rescore(); detail(openAddr); return render(); }
+  if (act === 'tksave') {
+    const n = id => { const v = $('#' + id).value.trim(); return v === '' ? null : +v; }, src = $('#tkSrc').value.trim();
+    const m = { team: n('tkTeam'), investor: n('tkInv'), treasury: n('tkTre'), unlockPct: n('tkUnlP'), unlockDate: $('#tkUnlD').value || null, util: $('#tkUtil').value || null, src, note: $('#tkNote').value.trim().slice(0, 300), t: Date.now() };
+    const bad = !/^https:\/\//.test(src) ? 'A https source link is required; unsourced figures are not scored.'
+      : [m.team, m.investor, m.treasury, m.unlockPct].some(v => v != null && !(v >= 0 && v <= 100)) || (m.team || 0) + (m.investor || 0) + (m.treasury || 0) > 100 ? 'Percentages must be 0–100 and team + investor + treasury must not exceed 100.' : '';
+    if (bad) { $('#derr').textContent = bad; return; }
+    tk[openAddr] = m; LS.set('tk', tk); rescore(); detail(openAddr); return render();
+  }
   if (act === 'happly') { for (const k of ['hMcMin', 'hMcMax', 'hSupMin', 'hSupMax', 'hLiqMin', 'hFdvMax', 'hCapital']) cfg[k] = +$('#' + k).value || DEF[k]; LS.set('cfg', cfg); rescore(); syncCand(); return render(); }
   if (act === 'hstat') {
     const st = $('#hstat').value, rs = $('#hreason').value.trim();
